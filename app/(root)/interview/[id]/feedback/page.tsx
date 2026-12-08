@@ -1,118 +1,78 @@
-import dayjs from "dayjs";
 import Link from "next/link";
-import Image from "next/image";
 import { redirect } from "next/navigation";
+
+import AttemptHistoryBar from "@/app/components/AttemptHistoryBar";
+import FeedbackStatusView from "@/app/components/FeedbackStatusView";
 import { Button } from "@/components/ui/button";
 import { getCurrentUser } from "@/lib/actions/auth.actions";
 import {
-  getFeedbackByInterviewId,
+  getAttemptsByInterviewId,
   getInterviewById,
 } from "@/lib/actions/general.actions";
 
-const Feedback = async ({ params }: RouteParams) => {
+interface FeedbackPageProps {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ attemptId?: string }>;
+}
+
+const FeedbackPage = async ({ params, searchParams }: FeedbackPageProps) => {
   const { id } = await params;
+  const { attemptId } = await searchParams;
+
   const user = await getCurrentUser();
+  if (!user) redirect("/sign-in");
 
   const interview = await getInterviewById(id);
-  if (!interview) redirect("/");
+  if (!interview || interview.userId !== user.id) {
+    redirect("/");
+  }
 
-  const feedback = await getFeedbackByInterviewId({
-    interviewId: id,
-    userId: user?.id || "",
-  });
+  const attempts = await getAttemptsByInterviewId(id, user.id);
+  const selectedAttempt =
+    (attemptId ? attempts.find((a) => a.id === attemptId) : undefined) ??
+    attempts[0] ??
+    null;
 
   return (
-    <section className="section-feedback">
-      <div className="flex flex-row justify-center">
-        <h1 className="text-4xl font-semibold">
-          Feedback on the Interview -{" "}
-          <span className="capitalize">{interview.role}</span> Interview
-        </h1>
-      </div>
-
-      <div className="flex flex-row justify-center ">
-        <div className="flex flex-row gap-5">
-          {/* Overall Impression */}
-          <div className="flex flex-row gap-2 items-center">
-            <Image src="/star.svg" width={22} height={22} alt="star" />
-            <p>
-              Overall Impression:{" "}
-              <span className="text-primary-200 font-bold">
-                {feedback?.totalScore}
-              </span>
-              /100
-            </p>
-          </div>
-
-          {/* Date */}
-          <div className="flex flex-row gap-2">
-            <Image src="/calendar.svg" width={22} height={22} alt="calendar" />
-            <p>
-              {feedback?.createdAt
-                ? dayjs(feedback.createdAt).format("MMM D, YYYY h:mm A")
-                : "N/A"}
-            </p>
+    <section className="section-feedback max-w-6xl mx-auto w-full flex flex-col gap-6">
+      {attempts.length > 0 && selectedAttempt ? (
+        <>
+          <AttemptHistoryBar
+            interviewId={id}
+            attempts={attempts}
+            selectedAttemptId={selectedAttempt.id}
+          />
+          <FeedbackStatusView
+            interviewId={id}
+            role={interview.role}
+            level={interview.level}
+            interviewType={interview.interviewType ?? "mixed"}
+            durationPreset={interview.durationPreset ?? "quick_drill"}
+            modules={interview.plan?.modules ?? []}
+            initialAttempt={selectedAttempt}
+          />
+        </>
+      ) : (
+        <div className="rounded-2xl border border-light-800 bg-dark-200/80 p-8 text-center flex flex-col items-center gap-4">
+          <h1 className="text-2xl font-semibold text-white capitalize">
+            {interview.role} Interview
+          </h1>
+          <p className="text-sm text-light-400 max-w-md">
+            You haven&apos;t completed an attempt for this interview yet. Start a
+            voice session to receive evidence-backed 6-zone feedback.
+          </p>
+          <div className="flex items-center gap-3">
+            <Button asChild className="btn-primary">
+              <Link href={`/interview/${id}`}>Start Interview</Link>
+            </Button>
+            <Button asChild variant="outline" className="btn-secondary">
+              <Link href="/">Back to Dashboard</Link>
+            </Button>
           </div>
         </div>
-      </div>
-
-      <hr />
-
-      <p>{feedback?.finalAssessment}</p>
-
-      {/* Interview Breakdown */}
-      <div className="flex flex-col gap-4">
-        <h2>Breakdown of the Interview:</h2>
-        {feedback?.categoryScores?.map((category, index) => (
-          <div key={index}>
-            <p className="font-bold">
-              {index + 1}. {category.name} ({category.score}/100)
-            </p>
-            <p>{category.comment}</p>
-          </div>
-        ))}
-      </div>
-
-      <div className="flex flex-col gap-3">
-        <h3>Strengths</h3>
-        <ul>
-          {feedback?.strengths?.map((strength, index) => (
-            <li key={index}>{strength}</li>
-          ))}
-        </ul>
-      </div>
-
-      <div className="flex flex-col gap-3">
-        <h3>Areas for Improvement</h3>
-        <ul>
-          {feedback?.areasForImprovement?.map((area, index) => (
-            <li key={index}>{area}</li>
-          ))}
-        </ul>
-      </div>
-
-      <div className="buttons">
-        <Button className="btn-secondary flex-1">
-          <Link href="/" className="flex w-full justify-center">
-            <p className="text-sm font-semibold text-primary-200 text-center">
-              Back to dashboard
-            </p>
-          </Link>
-        </Button>
-
-        <Button className="btn-primary flex-1">
-          <Link
-            href={`/interview/${id}`}
-            className="flex w-full justify-center"
-          >
-            <p className="text-sm font-semibold text-black text-center">
-              Retake Interview
-            </p>
-          </Link>
-        </Button>
-      </div>
+      )}
     </section>
   );
 };
 
-export default Feedback;
+export default FeedbackPage;

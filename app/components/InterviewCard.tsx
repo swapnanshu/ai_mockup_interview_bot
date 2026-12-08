@@ -6,7 +6,6 @@ import React from "react";
 
 import { Button } from "@/components/ui/button";
 import { db } from "@/firebase/admin";
-import { getFeedbackByInterviewId } from "@/lib/actions/general.actions";
 import { getRandomInterviewCover } from "@/lib/utils";
 import { TechStackIcons } from "./TechStackIcons";
 
@@ -63,14 +62,6 @@ const InterviewCard = async ({
     }
   }
 
-  const legacyFeedback =
-    !latestAttempt?.feedback && userId && id
-      ? await getFeedbackByInterviewId({
-          interviewId: id,
-          userId,
-        })
-      : null;
-
   const displayType = interviewType || type || "mixed";
   const normalizedType = /mix/gi.test(displayType)
     ? "Mixed"
@@ -90,21 +81,19 @@ const InterviewCard = async ({
         ? "Curated"
         : null;
 
-  const score =
-    latestAttempt?.feedback?.totalScore ?? legacyFeedback?.totalScore ?? null;
+  const score = latestAttempt?.feedback?.totalScore ?? null;
   const band = latestAttempt?.feedback?.overallBand ?? null;
   const assessmentText =
     latestAttempt?.feedback?.finalAssessment ??
-    legacyFeedback?.finalAssessment ??
     "Take this interview to receive evidence-backed 6-zone feedback.";
 
-  const hasReport = Boolean(latestAttempt?.feedback || legacyFeedback);
+  const hasReport = Boolean(latestAttempt?.feedback);
   const reportHref = latestAttempt?.feedback
     ? `/interview/${id}/feedback?attemptId=${latestAttempt.id}`
     : `/interview/${id}/feedback`;
 
   const formattedDate = dayjs(
-    latestAttempt?.startedAt || legacyFeedback?.createdAt || createdAt || Date.now()
+    latestAttempt?.startedAt || createdAt || Date.now()
   ).format("MMM D, YYYY");
 
   return (
