@@ -18,4 +18,4 @@ description: "Mandatory self-verification, user confirmation gate, and safe git 
 3. **Human Confirmation Gate & Commit to `main`:**
    - Once automated tests and `/browser` verification pass with zero errors, **STOP** (do NOT run `git commit` yet).
    - Report what `/browser` verified, list only the remaining items that require human intervention (e.g., OAuth login, file-upload prompt, or live microphone voice test), and ask for confirmation.
-   - Only after the user confirms the feature works, verify `git branch --show-current` is `main`, ensure no planning/spec or `.env*` files are staged, and commit to `main` with a conventional commit message.
+   - Only after the user confirms the feature works, verify `git branch --show-current` is `main`, ensure no planning/spec or `.env*` files are staged, and commit to `main` with a conventional commit message and then push the commit

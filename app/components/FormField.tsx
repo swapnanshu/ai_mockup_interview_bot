@@ -11,7 +11,7 @@ interface FormFieldProps<T extends FieldValues> {
   type?: "text" | "email" | "password";
 }
 
-const FormField = ({
+const FormField = <T extends FieldValues,>({
   name,
   placeholder,
   label,

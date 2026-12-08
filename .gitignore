@@ -39,3 +39,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# AI Planning, Glossary, ADRs & Implementation Specs
+GLOSSARY.md
+docs/adr/
+docs/specs/
