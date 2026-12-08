@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 
 import AttemptHistoryBar from "@/app/components/AttemptHistoryBar";
 import FeedbackStatusView from "@/app/components/FeedbackStatusView";
@@ -24,7 +24,7 @@ const FeedbackPage = async ({ params, searchParams }: FeedbackPageProps) => {
 
   const interview = await getInterviewById(id);
   if (!interview || interview.userId !== user.id) {
-    redirect("/");
+    notFound();
   }
 
   const attempts = await getAttemptsByInterviewId(id, user.id);

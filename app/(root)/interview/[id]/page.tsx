@@ -1,6 +1,6 @@
 import React from "react";
 import Image from "next/image";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import Agent from "@/app/components/Agent";
 import { TechStackIcons } from "@/app/components/TechStackIcons";
 import { DURATION_PRESETS } from "@/constants/tracks";
@@ -15,8 +15,8 @@ const InterviewSessionPage = async ({ params }: RouteParams) => {
   if (!user) redirect("/sign-in");
 
   const interview = await getInterviewById(id);
-  if (!interview) redirect("/");
-  if (interview.userId && interview.userId !== user.id) redirect("/");
+  if (!interview) notFound();
+  if (interview.userId && interview.userId !== user.id) notFound();
 
   const durationPreset: DurationPreset =
     interview.durationPreset === "full_mock" ? "full_mock" : "quick_drill";
