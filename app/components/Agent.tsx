@@ -97,7 +97,6 @@ const Agent = ({
   durationPreset = "quick_drill",
   moduleCount = 3,
   firstModuleTitle = "Opening Topic",
-  moduleTitles = [],
 }: AgentProps) => {
   const router = useRouter();
   const roomRef = useRef<Room | null>(null);

@@ -21,13 +21,16 @@ export default function AttemptHistoryBar({
 
   // Sort oldest-to-newest for chronological attempt pills (#1, #2, ...)
   const chronological = [...attempts].sort(
-    (a, b) => (a.attemptNumber ?? 0) - (b.attemptNumber ?? 0),
+    (a, b) => (a.attemptNumber ?? 0) - (b.attemptNumber ?? 0)
   );
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-light-800 bg-dark-200/80 p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium uppercase tracking-wider text-light-400 mr-1">
+    <div className="w-full max-w-full overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-light-800 bg-dark-200/80 p-3.5 sm:p-4 no-print">
+      <nav
+        aria-label="Attempt history"
+        className="flex items-center gap-2 overflow-x-auto w-full pb-1 sm:pb-0 min-w-0 flex-1"
+      >
+        <span className="text-xs font-medium uppercase tracking-wider text-light-400 mr-1 shrink-0">
           Attempts
         </span>
         {chronological.map((attempt, idx) => {
@@ -59,14 +62,17 @@ export default function AttemptHistoryBar({
             <Link
               key={attempt.id}
               href={`/interview/${interviewId}/feedback?attemptId=${attempt.id}`}
-              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+              aria-current={isSelected ? "page" : undefined}
+              className={`inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
                 isSelected
                   ? "border-primary-200 bg-primary-200/15 text-primary-100"
                   : "border-light-800 bg-dark-300 text-light-100 hover:border-light-600"
               }`}
             >
               <span>Attempt #{attempt.attemptNumber}</span>
-              <span className="text-light-400">·</span>
+              <span className="text-light-400" aria-hidden="true">
+                ·
+              </span>
               <span
                 className={
                   attempt.status === "ready"
@@ -90,11 +96,14 @@ export default function AttemptHistoryBar({
             </Link>
           );
         })}
-      </div>
+      </nav>
 
-      <Button asChild className="btn-primary text-xs px-4">
-        <Link href={`/interview/${interviewId}`} className="inline-flex items-center gap-1.5">
-          <RotateCcw className="size-3.5" />
+      <Button asChild className="btn-primary text-xs px-4 shrink-0 w-full sm:w-fit">
+        <Link
+          href={`/interview/${interviewId}`}
+          className="inline-flex items-center justify-center gap-1.5"
+        >
+          <RotateCcw className="size-3.5" aria-hidden="true" />
           Retake Interview
         </Link>
       </Button>

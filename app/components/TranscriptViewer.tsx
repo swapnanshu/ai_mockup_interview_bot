@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { MessageSquareText } from "lucide-react";
 
 import type { CompetencyModule } from "@/lib/schemas/interview";
@@ -26,19 +26,29 @@ export default function TranscriptViewer({
   nudges = [],
   activeTurnId,
 }: TranscriptViewerProps) {
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
+
   useEffect(() => {
     if (!activeTurnId) return;
     const el = document.getElementById(`turn-${activeTurnId}`);
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.focus({ preventScroll: true });
+      setLiveAnnouncement(`Jumped to transcript turn ${activeTurnId}.`);
     }
   }, [activeTurnId]);
 
   if (!transcript || transcript.length === 0) {
     return (
-      <div className="rounded-2xl border border-light-800 bg-dark-200/60 p-6 text-center text-sm text-light-400">
+      <section
+        aria-labelledby="transcript-heading"
+        className="rounded-2xl border border-light-800 bg-dark-200/60 p-6 text-center text-sm text-light-400"
+      >
+        <h2 id="transcript-heading" className="sr-only">
+          Turn-Indexed Transcript
+        </h2>
         No transcript turns were recorded for this attempt.
-      </div>
+      </section>
     );
   }
 
@@ -62,13 +72,23 @@ export default function TranscriptViewer({
   }
 
   return (
-    <div className="rounded-2xl border border-light-800 bg-dark-200/70 p-5 flex flex-col gap-5">
-      <div className="flex items-center justify-between gap-2">
+    <section
+      aria-labelledby="transcript-heading"
+      className="rounded-2xl border border-light-800 bg-dark-200/70 p-4 sm:p-5 flex flex-col gap-5"
+    >
+      <span className="sr-only" role="status" aria-live="polite">
+        {liveAnnouncement}
+      </span>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <MessageSquareText className="size-5 text-primary-200" />
-          <h3 className="text-lg font-semibold text-white">
+          <MessageSquareText
+            className="size-5 text-primary-200 shrink-0"
+            aria-hidden="true"
+          />
+          <h2 id="transcript-heading" className="text-lg font-semibold text-white">
             Turn-Indexed Transcript
-          </h3>
+          </h2>
         </div>
         <span className="text-xs text-light-400">
           {transcript.length} {transcript.length === 1 ? "turn" : "turns"}
@@ -77,12 +97,15 @@ export default function TranscriptViewer({
 
       <div className="flex flex-col gap-6">
         {groups.map((group, groupIdx) => (
-          <div key={`${group.moduleId}-${groupIdx}`} className="flex flex-col gap-2.5">
-            <div className="flex items-center gap-2 border-b border-light-800 pb-1.5">
-              <span className="rounded bg-dark-300 px-2 py-0.5 font-mono text-[11px] text-primary-200">
+          <div
+            key={`${group.moduleId}-${groupIdx}`}
+            className="flex flex-col gap-2.5"
+          >
+            <div className="flex flex-wrap items-center gap-2 border-b border-light-800 pb-1.5">
+              <span className="rounded bg-dark-300 px-2 py-0.5 font-mono text-[11px] text-primary-200 shrink-0">
                 {group.moduleId}
               </span>
-              <span className="text-sm font-medium text-light-100">
+              <span className="text-sm font-medium text-light-100 break-words">
                 {group.title}
               </span>
             </div>
@@ -97,7 +120,8 @@ export default function TranscriptViewer({
                   <div
                     key={turn.turnId}
                     id={`turn-${turn.turnId}`}
-                    className={`rounded-xl border p-3.5 transition-all ${
+                    tabIndex={-1}
+                    className={`rounded-xl border p-3.5 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-200 ${
                       isActive
                         ? "border-primary-200 bg-primary-200/15 ring-2 ring-primary-200/60"
                         : isUser
@@ -106,7 +130,7 @@ export default function TranscriptViewer({
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span
                           className={`text-xs font-semibold ${
                             isUser ? "text-primary-200" : "text-light-400"
@@ -126,11 +150,11 @@ export default function TranscriptViewer({
                           </span>
                         )}
                       </div>
-                      <span className="font-mono text-[11px] text-light-400">
+                      <span className="font-mono text-[11px] text-light-400 shrink-0">
                         {formatTimestamp(turn.timestampMs)}
                       </span>
                     </div>
-                    <p className="text-sm leading-relaxed text-light-100">
+                    <p className="text-sm leading-relaxed text-light-100 break-words">
                       {turn.content}
                     </p>
                   </div>
@@ -140,6 +164,6 @@ export default function TranscriptViewer({
           </div>
         ))}
       </div>
-    </div>
+    </section>
   );
 }
