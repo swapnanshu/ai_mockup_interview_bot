@@ -1,12 +1,19 @@
 "use client";
 
-import { cn } from "@/lib/utils";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Room, RoomEvent, ConnectionState, Track } from "livekit-client";
+import { ConnectionState, Room, RoomEvent, Track } from "livekit-client";
+import { MicOff } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { DURATION_PRESETS } from "@/constants/tracks";
+import type { DurationPreset } from "@/lib/schemas/interview";
+import { CallControlsBar } from "@/app/components/CallControlsBar";
+import {
+  CallProgressHeader,
+  type CallHeaderStatus,
+} from "@/app/components/CallProgressHeader";
 
-// ── Status enum ──────────────────────────────────────────────────────
 enum CallStatus {
   INACTIVE = "INACTIVE",
   CONNECTING = "CONNECTING",
@@ -15,114 +22,189 @@ enum CallStatus {
   ERROR = "ERROR",
 }
 
-interface SavedMessage {
+interface CaptionEntry {
+  id: string;
   role: "user" | "assistant";
   content: string;
+  isFinal: boolean;
 }
 
-interface AgentProps {
+export interface AgentProps {
   userName: string;
   userId?: string;
-  interviewId?: string;
-  feedbackId?: string;
-  type: "generate" | "interview";
-  questions?: string[];
+  interviewId: string;
+  role: string;
+  level: string;
+  interviewType: string;
+  durationPreset?: DurationPreset;
+  moduleCount?: number;
+  firstModuleTitle?: string;
 }
 
-// ── Step definitions ─────────────────────────────────────────────────
-const GENERATE_STEPS = [
-  { icon: "🎙️", label: "Listening to your preferences…" },
-  { icon: "🧠", label: "Generating interview questions with AI…" },
-  { icon: "✅", label: "Interview ready! Redirecting to dashboard…" },
-];
+interface ModuleProgressPayload {
+  type: "module_progress";
+  moduleIndex: number;
+  totalModules: number;
+  moduleTitle: string;
+}
 
-const FEEDBACK_STEPS = [
-  { icon: "📝", label: "Processing your interview transcript…" },
-  { icon: "🔍", label: "Analysing communication & technical depth…" },
-  { icon: "⭐", label: "Scoring your responses across 5 categories…" },
-  { icon: "📊", label: "Building your personalised feedback report…" },
-];
+interface TimerSyncPayload {
+  type: "timer_sync";
+  elapsedSec: number;
+  targetDurationSec: number;
+  hardCutoffSec: number;
+  softWrapUp: boolean;
+}
 
-// ── Component ────────────────────────────────────────────────────────
+interface ThinkingPauseStatePayload {
+  type: "thinking_pause_state";
+  active: boolean;
+  autoResumed?: boolean;
+  maxDurationSec?: number;
+}
+
+interface AgentStatePayload {
+  type: "agent_state";
+  state: string;
+}
+
+type InterviewStateEvent =
+  | ModuleProgressPayload
+  | TimerSyncPayload
+  | ThinkingPauseStatePayload
+  | AgentStatePayload
+  | { type: string };
+
+const STATE_TOPIC = "interview.state";
+const CONTROL_TOPIC = "interview.control";
+const TRANSCRIPTION_TOPIC = "lk.transcription";
+const DEFAULT_THINKING_PAUSE_MAX_SEC = 20;
+
 const Agent = ({
   userName,
-  userId,
-  type,
   interviewId,
-  feedbackId,
-  questions,
+  role,
+  level,
+  interviewType,
+  durationPreset = "quick_drill",
+  moduleCount = 3,
+  firstModuleTitle = "Opening Topic",
 }: AgentProps) => {
   const router = useRouter();
   const roomRef = useRef<Room | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  // Pre-acquired mic track — obtained on mount, before user ever clicks Call
-  const micStreamRef = useRef<MediaStream | null>(null);
+  const attemptIdRef = useRef<string | null>(null);
+  const navigatedRef = useRef(false);
+  const captionsEndRef = useRef<HTMLDivElement | null>(null);
+
+  const presetBudget =
+    DURATION_PRESETS[durationPreset] ?? DURATION_PRESETS.quick_drill;
 
   const [callStatus, setCallStatus] = useState<CallStatus>(CallStatus.INACTIVE);
-  const [messages, setMessages] = useState<SavedMessage[]>([]);
+  const [isReconnecting, setIsReconnecting] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [lastMessage, setLastMessage] = useState("");
+  const [agentState, setAgentState] = useState<string>("listening");
+  const [isMuted, setIsMuted] = useState(false);
+  const [thinkingPauseActive, setThinkingPauseActive] = useState(false);
+  const [thinkingPauseRemainingSec, setThinkingPauseRemainingSec] = useState(
+    DEFAULT_THINKING_PAUSE_MAX_SEC,
+  );
+  const [captionsExpanded, setCaptionsExpanded] = useState(false);
+  const [captions, setCaptions] = useState<CaptionEntry[]>([]);
   const [errorMsg, setErrorMsg] = useState("");
-  const [genStep, setGenStep] = useState(0);
-  const [feedStep, setFeedStep] = useState(0);
 
-  // ── Pre-acquire microphone on mount ───────────────────────
-  // This triggers the browser's mic permission dialog early,
-  // so when user clicks Call there's zero permission delay.
+  // Module progress & timer state synced from worker over "interview.state"
+  const [moduleIndex, setModuleIndex] = useState(0);
+  const [totalModules, setTotalModules] = useState(Math.max(1, moduleCount));
+  const [moduleTitle, setModuleTitle] = useState(firstModuleTitle);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [targetDurationSec, setTargetDurationSec] = useState(
+    presetBudget.targetDurationSec,
+  );
+  const [softWrapUp, setSoftWrapUp] = useState(false);
+
+  // Navigate immediately to the attempt feedback page once per session close
+  const navigateToFeedback = useCallback(() => {
+    if (navigatedRef.current) return;
+    navigatedRef.current = true;
+    const currentAttemptId = attemptIdRef.current;
+    const targetUrl = currentAttemptId
+      ? `/interview/${interviewId}/feedback?attemptId=${encodeURIComponent(currentAttemptId)}`
+      : `/interview/${interviewId}/feedback`;
+    router.push(targetUrl);
+  }, [interviewId, router]);
+
+  // Pre-acquire microphone permission on mount to remove startup delay
   useEffect(() => {
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      return;
+    }
+
     navigator.mediaDevices
       .getUserMedia({ audio: true, video: false })
       .then((stream) => {
-        micStreamRef.current = stream;
-        // Stop the tracks immediately — we just wanted the permission grant.
-        // LiveKit will re-acquire when connecting.
         stream.getTracks().forEach((t) => t.stop());
-        micStreamRef.current = null;
       })
       .catch(() => {
-        // User denied permission — we'll handle gracefully on call attempt
         console.warn(
-          "[Agent] Mic pre-acquisition denied — will retry on Call click.",
+          "[Agent] Mic pre-acquisition denied — will retry when starting call.",
         );
       });
   }, []);
 
-  // ── Generate step auto-advance ticker ─────────────────────
+  // Local 1s countdown ticker while active (reconciled every 10s by worker timer_sync)
   useEffect(() => {
-    if (callStatus !== CallStatus.ACTIVE || type !== "generate") return;
-    const t = setInterval(
-      () => setGenStep((s) => Math.min(s + 1, GENERATE_STEPS.length - 2)),
-      18000,
-    );
-    return () => clearInterval(t);
-  }, [callStatus, type]);
+    if (callStatus !== CallStatus.ACTIVE) return;
+    const timer = setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [callStatus]);
 
-  // ── Feedback step ticker (after interview ends) ────────────
+  // Visual countdown for Thinking Pause active badge
   useEffect(() => {
-    if (callStatus !== CallStatus.FINISHING || type !== "interview") return;
-    let i = 0;
-    const t = setInterval(() => {
-      i++;
-      setFeedStep(i);
-      if (i >= FEEDBACK_STEPS.length - 1) clearInterval(t);
-    }, 2000);
-    return () => clearInterval(t);
-  }, [callStatus, type]);
+    if (!thinkingPauseActive) {
+      setThinkingPauseRemainingSec(DEFAULT_THINKING_PAUSE_MAX_SEC);
+      return;
+    }
+    const timer = setInterval(() => {
+      setThinkingPauseRemainingSec((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [thinkingPauseActive]);
 
-  // ── Start a call ───────────────────────────────────────────
+  // Auto-scroll expanded captions when new lines arrive
+  useEffect(() => {
+    if (captionsExpanded) {
+      captionsEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [captions, captionsExpanded]);
+
+  // Start a new immutable Attempt and connect to LiveKit
   const handleCall = useCallback(async () => {
     setCallStatus(CallStatus.CONNECTING);
     setErrorMsg("");
-    setMessages([]);
-    setGenStep(0);
-    setFeedStep(0);
+    setCaptions([]);
+    setIsMuted(false);
+    setThinkingPauseActive(false);
+    setThinkingPauseRemainingSec(DEFAULT_THINKING_PAUSE_MAX_SEC);
+    setIsSpeaking(false);
+    setIsReconnecting(false);
+    setAgentState("listening");
+    setModuleIndex(0);
+    setTotalModules(Math.max(1, moduleCount));
+    setModuleTitle(firstModuleTitle);
+    setElapsedSec(0);
+    setTargetDurationSec(presetBudget.targetDurationSec);
+    setSoftWrapUp(false);
+    attemptIdRef.current = null;
+    navigatedRef.current = false;
 
     try {
-      if (!interviewId) {
-        throw new Error("Missing interviewId");
-      }
-
-      // Create an immutable Attempt first (ADR 0005 / ADR 0007)
+      // 1. Create a fresh immutable Attempt (ADR 0005 / ADR 0007)
       const attemptResp = await fetch("/api/attempts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -136,9 +218,12 @@ const Agent = ({
         throw new Error(err.error ?? `HTTP ${attemptResp.status}`);
       }
 
-      const { attemptId } = await attemptResp.json();
+      const { attemptId } = (await attemptResp.json()) as {
+        attemptId: string;
+      };
+      attemptIdRef.current = attemptId;
 
-      // Request LiveKit token with lightweight ID-only dispatch metadata
+      // 2. Request LiveKit token with lightweight ID-only metadata (canPublishData: true)
       const resp = await fetch("/api/livekit/token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -155,9 +240,12 @@ const Agent = ({
         throw new Error(err.error ?? `HTTP ${resp.status}`);
       }
 
-      const { token, serverUrl } = await resp.json();
+      const { token, serverUrl } = (await resp.json()) as {
+        token: string;
+        serverUrl: string;
+      };
 
-      // ── Build Room with audio-only, low-latency settings ──
+      // 3. Build audio-only low-latency LiveKit Room
       const room = new Room({
         adaptiveStream: true,
         dynacast: true,
@@ -166,256 +254,297 @@ const Agent = ({
           noiseSuppression: true,
           autoGainControl: true,
         },
-        // Disable video entirely — reduces SDP negotiation overhead
         videoCaptureDefaults: {
           resolution: { width: 0, height: 0, frameRate: 0 },
         },
       });
       roomRef.current = room;
 
-      // ── Room event wiring ──────────────────────────────────
+      const textDecoder = new TextDecoder();
+
+      // 4. Register LiveKit Agents v1 text stream handler for real-time captions (ADR 0010)
+      room.registerTextStreamHandler(
+        TRANSCRIPTION_TOPIC,
+        async (reader, participantInfo) => {
+          const segmentId =
+            reader.info.attributes?.["lk.segment_id"] ||
+            reader.info.id ||
+            `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          const isFinalAttr =
+            reader.info.attributes?.["lk.transcription_final"] === "true";
+          const isLocalUser =
+            participantInfo.identity === room.localParticipant.identity;
+          const speakerRole: "user" | "assistant" = isLocalUser
+            ? "user"
+            : "assistant";
+
+          let accumulated = "";
+          try {
+            for await (const chunk of reader) {
+              accumulated += chunk;
+              const trimmed = accumulated.trim();
+              if (!trimmed) continue;
+
+              setCaptions((prev) => {
+                const idx = prev.findIndex((c) => c.id === segmentId);
+                if (idx >= 0) {
+                  const next = [...prev];
+                  next[idx] = {
+                    ...next[idx]!,
+                    content: trimmed,
+                    isFinal: isFinalAttr,
+                  };
+                  return next;
+                }
+                return [
+                  ...prev,
+                  {
+                    id: segmentId,
+                    role: speakerRole,
+                    content: trimmed,
+                    isFinal: isFinalAttr,
+                  },
+                ];
+              });
+            }
+
+            const finalTrimmed = accumulated.trim();
+            if (finalTrimmed) {
+              setCaptions((prev) => {
+                const idx = prev.findIndex((c) => c.id === segmentId);
+                if (idx >= 0) {
+                  const next = [...prev];
+                  next[idx] = {
+                    ...next[idx]!,
+                    content: finalTrimmed,
+                    isFinal: true,
+                  };
+                  return next;
+                }
+                return [
+                  ...prev,
+                  {
+                    id: segmentId,
+                    role: speakerRole,
+                    content: finalTrimmed,
+                    isFinal: true,
+                  },
+                ];
+              });
+            }
+          } catch (err) {
+            console.warn("[Agent] Caption stream read interrupted:", err);
+          }
+        },
+      );
+
+      // 5. Room lifecycle & audio events
       room.on(RoomEvent.Connected, () => {
         setCallStatus(CallStatus.ACTIVE);
-        console.log("[Room] Connected ✓");
+        setIsReconnecting(false);
       });
 
       room.on(RoomEvent.Disconnected, () => {
-        console.log("[Room] Disconnected");
-        if (type === "generate") {
-          setGenStep(GENERATE_STEPS.length - 1);
-          setCallStatus(CallStatus.FINISHING);
-        } else {
-          setCallStatus(CallStatus.FINISHING);
-        }
         roomRef.current = null;
+        setIsSpeaking(false);
+        setThinkingPauseActive(false);
+        setCallStatus(CallStatus.FINISHING);
+        navigateToFeedback();
       });
 
-      room.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
-        console.log(
-          `[Room] Track subscribed: ${track.kind} from ${participant.identity}`,
-        );
-        if (track.kind === Track.Kind.Audio) {
-          console.log("[Room] Attaching audio track to DOM...");
-          if (audioRef.current) {
-            track.attach(audioRef.current);
-            console.log("[Room] Audio track attached ✓");
-          } else {
-            console.error(
-              "[Room] Audio element ref is null, cannot attach track!",
-            );
-          }
+      room.on(RoomEvent.TrackSubscribed, (track) => {
+        if (track.kind === Track.Kind.Audio && audioRef.current) {
+          track.attach(audioRef.current);
         }
       });
 
-      room.on(RoomEvent.ParticipantConnected, (p) => {
-        console.log("[Room] Participant connected:", p.identity, p.metadata);
-      });
-
-      room.on(RoomEvent.ParticipantDisconnected, (p) => {
-        console.log("[Room] Participant disconnected:", p.identity);
-        if (!p.isLocal) {
+      room.on(RoomEvent.ParticipantDisconnected, (participant) => {
+        if (!participant.isLocal) {
           setIsSpeaking(false);
           void room.disconnect();
         }
       });
 
       room.on(RoomEvent.ConnectionStateChanged, (state) => {
-        console.log("[Room] Connection state changed:", state);
-        if (state === ConnectionState.Reconnecting) {
-          console.warn("[Room] Reconnecting…");
-        }
+        setIsReconnecting(state === ConnectionState.Reconnecting);
       });
 
-      // Who is speaking → agent avatar pulse
       room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
         setIsSpeaking(speakers.some((p) => !p.isLocal));
       });
 
-      // Real-time transcript from agent data channel
-      room.on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
-        if (topic !== "lk.transcription") return;
+      // 6. Worker -> Client state sync over "interview.state"
+      room.on(RoomEvent.DataReceived, (payload, _participant, _kind, topic) => {
+        if (topic !== STATE_TOPIC) return;
         try {
-          const raw = new TextDecoder().decode(payload);
-          const data = JSON.parse(raw);
-          console.log("[Room] Data received:", topic, data);
-          if (data.final && data.text) {
-            const role: "user" | "assistant" = participant?.isLocal
-              ? "user"
-              : "assistant";
-            setMessages((prev) => [...prev, { role, content: data.text }]);
+          const parsed = JSON.parse(
+            textDecoder.decode(payload),
+          ) as InterviewStateEvent;
+
+          if (parsed.type === "module_progress") {
+            const ev = parsed as ModuleProgressPayload;
+            setModuleIndex(ev.moduleIndex);
+            setTotalModules(Math.max(1, ev.totalModules));
+            setModuleTitle(ev.moduleTitle);
+          } else if (parsed.type === "timer_sync") {
+            const ev = parsed as TimerSyncPayload;
+            setElapsedSec(ev.elapsedSec);
+            setTargetDurationSec(ev.targetDurationSec);
+            setSoftWrapUp(Boolean(ev.softWrapUp));
+          } else if (parsed.type === "thinking_pause_state") {
+            const ev = parsed as ThinkingPauseStatePayload;
+            setThinkingPauseActive(Boolean(ev.active));
+            if (ev.active) {
+              setThinkingPauseRemainingSec(
+                ev.maxDurationSec ?? DEFAULT_THINKING_PAUSE_MAX_SEC,
+              );
+            }
+          } else if (parsed.type === "agent_state") {
+            const ev = parsed as AgentStatePayload;
+            setAgentState(ev.state);
+            if (ev.state === "speaking") {
+              setIsSpeaking(true);
+            } else if (ev.state === "listening") {
+              setIsSpeaking(false);
+            }
           }
         } catch {
           // ignore malformed frames
         }
       });
 
-      // ── Connect and publish mic ───────────────────────────
-      console.log("[Room] Connecting to:", serverUrl);
-
-      // Pre-warm connection to reduce latency
+      // 7. Connect and publish microphone
       await room.prepareConnection(serverUrl, token);
-
       await room.connect(serverUrl, token);
       await room.localParticipant.setMicrophoneEnabled(true);
-      console.log("[Room] Handshake complete ✓");
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : "An unexpected error occurred.";
       console.error("[Agent] Call error:", err);
       setErrorMsg(msg);
       setCallStatus(CallStatus.ERROR);
-      roomRef.current?.disconnect();
-      roomRef.current = null;
+      if (roomRef.current) {
+        void roomRef.current.disconnect();
+        roomRef.current = null;
+      }
     }
-  }, [type, interviewId, feedbackId, questions]);
+  }, [
+    firstModuleTitle,
+    interviewId,
+    moduleCount,
+    navigateToFeedback,
+    presetBudget.targetDurationSec,
+  ]);
 
-  // ── End call manually ──────────────────────────────────────
+  // Toggle microphone mute without disconnecting
+  const handleToggleMute = useCallback(async () => {
+    const room = roomRef.current;
+    if (!room) return;
+    const nextMuted = !isMuted;
+    try {
+      await room.localParticipant.setMicrophoneEnabled(!nextMuted);
+      setIsMuted(nextMuted);
+    } catch (err) {
+      console.error("[Agent] Failed to toggle microphone:", err);
+    }
+  }, [isMuted]);
+
+  // Publish Thinking Pause control signal over "interview.control"
+  const handleToggleThinkingPause = useCallback(async () => {
+    const room = roomRef.current;
+    if (!room) return;
+    const nextActive = !thinkingPauseActive;
+    setThinkingPauseActive(nextActive);
+    if (nextActive) {
+      setThinkingPauseRemainingSec(DEFAULT_THINKING_PAUSE_MAX_SEC);
+    }
+
+    try {
+      const bytes = new TextEncoder().encode(
+        JSON.stringify({
+          type: "thinking_pause",
+          active: nextActive,
+        }),
+      );
+      await room.localParticipant.publishData(bytes, {
+        reliable: true,
+        topic: CONTROL_TOPIC,
+      });
+    } catch (err) {
+      console.error("[Agent] Failed to send Thinking Pause signal:", err);
+      setThinkingPauseActive(!nextActive);
+    }
+  }, [thinkingPauseActive]);
+
+  // End call manually — navigate immediately to feedback page
   const handleDisconnect = useCallback(async () => {
-    await roomRef.current?.disconnect();
+    const room = roomRef.current;
     roomRef.current = null;
     setCallStatus(CallStatus.FINISHING);
-  }, []);
-
-  // ── Navigation after session ends ─────────────────────────
-  useEffect(() => {
-    if (callStatus !== CallStatus.FINISHING) return;
-
-    const delay = type === "generate" ? 3500 : 2500;
-    const timer = setTimeout(() => {
-      if (type === "generate") {
-        router.push("/");
-      } else if (interviewId) {
-        router.push(`/interview/${interviewId}/feedback`);
-      } else {
-        router.push("/");
+    if (room) {
+      try {
+        await room.disconnect();
+      } catch (err) {
+        console.warn("[Agent] Disconnect warning:", err);
       }
-    }, delay);
+    }
+    navigateToFeedback();
+  }, [navigateToFeedback]);
 
-    return () => clearTimeout(timer);
-  }, [callStatus, type, interviewId, router]);
-
-  // ── Track last transcript line for subtitle display ────────
-  useEffect(() => {
-    if (messages.length > 0)
-      setLastMessage(messages[messages.length - 1].content);
-  }, [messages]);
-
-  // ── Cleanup ────────────────────────────────────────────────
+  // Cleanup on unmount
   useEffect(() => {
     return () => {
-      roomRef.current?.disconnect();
+      const room = roomRef.current;
+      if (room) {
+        try {
+          room.unregisterTextStreamHandler(TRANSCRIPTION_TOPIC);
+        } catch {
+          // ignore if already unregistered
+        }
+        void room.disconnect();
+        roomRef.current = null;
+      }
     };
   }, []);
 
-  // ─────────────────────────────────────────────────────────────────
-  // RENDER: Generate mode — post-call success screen + redirect
-  // ─────────────────────────────────────────────────────────────────
-  if (type === "generate" && callStatus === CallStatus.FINISHING) {
-    return (
-      <div className="flex flex-col items-center justify-center gap-8 min-h-[400px] animate-fadeIn">
-        <div className="flex flex-col items-center gap-4">
-          <div className="relative size-24 blue-gradient rounded-full flex items-center justify-center">
-            <span className="text-4xl">🎉</span>
-            <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary-200 opacity-25" />
-          </div>
-          <h2 className="text-center">Interview Created!</h2>
-          <p className="text-light-400 text-center max-w-sm">
-            Your mock interview is ready. Taking you to the dashboard…
-          </p>
-        </div>
+  const headerStatus: CallHeaderStatus = useMemo(() => {
+    if (callStatus === CallStatus.CONNECTING) return "connecting";
+    if (callStatus !== CallStatus.ACTIVE) return "standby";
+    if (isReconnecting) return "reconnecting";
+    if (thinkingPauseActive) return "thinking_pause";
+    if (isSpeaking || agentState === "speaking") return "speaking";
+    return "listening";
+  }, [agentState, callStatus, isReconnecting, isSpeaking, thinkingPauseActive]);
 
-        <div className="flex flex-col gap-3 w-full max-w-sm">
-          {GENERATE_STEPS.map((step, i) => (
-            <div
-              key={i}
-              className={cn(
-                "flex items-center gap-3 px-4 py-3 rounded-xl border transition-all duration-500",
-                i <= genStep
-                  ? "bg-primary-200/10 border-primary-200/30"
-                  : "opacity-30 border-transparent",
-              )}
-            >
-              <span className="text-xl">{step.icon}</span>
-              <p
-                className={cn(
-                  "text-sm flex-1",
-                  i <= genStep ? "text-white" : "text-light-400",
-                )}
-              >
-                {step.label}
-              </p>
-              {i < genStep && (
-                <span className="text-success-100 font-bold text-sm">✓</span>
-              )}
-              {i === genStep && (
-                <span className="size-4 rounded-full border-2 border-primary-200 border-t-transparent animate-spin" />
-              )}
-            </div>
-          ))}
+  const remainingSec = Math.max(0, targetDurationSec - elapsedSec);
+  const latestCaption =
+    captions.length > 0 ? captions[captions.length - 1] : null;
+
+  // ── Finishing transition (immediate redirect in flight) ──
+  if (callStatus === CallStatus.FINISHING) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-6 min-h-[360px] animate-fadeIn">
+        <div className="relative size-20 blue-gradient rounded-full flex items-center justify-center">
+          <Image
+            src="/ai-avatar.png"
+            alt="AI Interviewer"
+            width={48}
+            height={42}
+            className="object-cover"
+          />
+          <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary-200 opacity-20" />
+        </div>
+        <div className="text-center space-y-1.5">
+          <h3>Opening Your Feedback Report…</h3>
+          <p className="text-light-400 text-sm max-w-sm">
+            Saving your interview session and loading live scoring progress.
+          </p>
         </div>
       </div>
     );
   }
 
-  // ─────────────────────────────────────────────────────────────────
-  // RENDER: Interview mode — feedback progress screen
-  // ─────────────────────────────────────────────────────────────────
-  if (type === "interview" && callStatus === CallStatus.FINISHING) {
-    return (
-      <div className="flex flex-col items-center justify-center gap-8 min-h-[400px] animate-fadeIn">
-        <div className="flex flex-col items-center gap-4">
-          <div className="relative size-24 blue-gradient rounded-full flex items-center justify-center">
-            <Image
-              src="/ai-avatar.png"
-              alt="AI"
-              width={56}
-              height={48}
-              className="object-cover"
-            />
-            <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary-200 opacity-20" />
-          </div>
-          <h2 className="text-center">Analysing Your Interview</h2>
-          <p className="text-light-400 text-center max-w-sm">
-            Our AI is reviewing your responses and preparing detailed feedback…
-          </p>
-        </div>
-
-        <div className="flex flex-col gap-3 w-full max-w-sm">
-          {FEEDBACK_STEPS.map((step, i) => (
-            <div
-              key={i}
-              className={cn(
-                "flex items-center gap-3 px-4 py-3 rounded-xl border transition-all duration-700",
-                i <= feedStep
-                  ? "bg-primary-200/10 border-primary-200/30"
-                  : "opacity-30 border-transparent",
-              )}
-            >
-              <span className="text-xl">{step.icon}</span>
-              <p
-                className={cn(
-                  "text-sm flex-1",
-                  i <= feedStep ? "text-white" : "text-light-400",
-                )}
-              >
-                {step.label}
-              </p>
-              {i < feedStep && (
-                <span className="text-success-100 font-bold text-sm">✓</span>
-              )}
-              {i === feedStep && (
-                <span className="size-4 rounded-full border-2 border-primary-200 border-t-transparent animate-spin" />
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  // ─────────────────────────────────────────────────────────────────
-  // RENDER: Error state
-  // ─────────────────────────────────────────────────────────────────
+  // ── Error state ──
   if (callStatus === CallStatus.ERROR) {
     return (
       <div className="flex flex-col items-center justify-center gap-6 min-h-[300px] animate-fadeIn">
@@ -429,6 +558,7 @@ const Agent = ({
           </p>
         </div>
         <button
+          type="button"
           className="btn-primary"
           onClick={() => {
             setCallStatus(CallStatus.INACTIVE);
@@ -441,17 +571,26 @@ const Agent = ({
     );
   }
 
-  // ─────────────────────────────────────────────────────────────────
-  // RENDER: Main call view
-  // ─────────────────────────────────────────────────────────────────
+  // ── Main Interview Call View ──
   return (
-    <>
-      {/* Hidden audio element for LiveKit playback */}
+    <div className="flex flex-col gap-6 w-full">
+      {/* Hidden audio element for LiveKit agent playback */}
       <audio ref={audioRef} autoPlay />
 
-      {/* ── Avatar cards ─────────────────────────────────────── */}
+      {/* Progress & Timer Header */}
+      <CallProgressHeader
+        moduleIndex={moduleIndex}
+        totalModules={totalModules}
+        moduleTitle={moduleTitle}
+        remainingSec={remainingSec}
+        softWrapUp={softWrapUp}
+        status={headerStatus}
+        durationLabel={presetBudget.label}
+      />
+
+      {/* Avatar cards */}
       <div className="call-view">
-        {/* AI interviewer */}
+        {/* AI Interviewer card */}
         <div className="card-interviewer">
           <div className="avatar">
             <Image
@@ -464,83 +603,104 @@ const Agent = ({
             {isSpeaking && <span className="animate-speak" />}
           </div>
           <h3>AI Interviewer</h3>
-
-          {/* Live status badge */}
-          <div
-            className={cn(
-              "flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium transition-all duration-300",
-              callStatus === CallStatus.ACTIVE
-                ? "bg-success-100/10 text-success-100 border border-success-100/20"
-                : callStatus === CallStatus.CONNECTING
-                  ? "bg-primary-200/10 text-primary-200 border border-primary-200/20"
-                  : "bg-dark-200 text-light-600 border border-transparent",
-            )}
-          >
-            <span
-              className={cn(
-                "size-1.5 rounded-full",
-                callStatus === CallStatus.ACTIVE
-                  ? "bg-success-100 animate-pulse"
-                  : callStatus === CallStatus.CONNECTING
-                    ? "bg-primary-200 animate-pulse"
-                    : "bg-light-600",
-              )}
-            />
-            {callStatus === CallStatus.ACTIVE
-              ? isSpeaking
-                ? "Speaking…"
-                : "Listening…"
-              : callStatus === CallStatus.CONNECTING
-                ? "Connecting…"
-                : "Standby"}
-          </div>
+          <p className="text-xs text-light-400 capitalize">
+            {level} {role} • {interviewType}
+          </p>
         </div>
 
-        {/* User card */}
+        {/* Candidate card */}
         <div className="card-border">
-          <div className="card-content">
+          <div className="card-content relative">
             <Image
-              alt={userName}
+              alt={userName || "Candidate"}
               src="/user-avatar.png"
               width={540}
               height={540}
               className="rounded-full object-cover size-[120px]"
             />
-            <h3>{userName}</h3>
+            <h3>{userName || "Candidate"}</h3>
+
+            {callStatus === CallStatus.ACTIVE && (
+              <div className="flex items-center gap-2 mt-1">
+                {isMuted && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-destructive-100/15 text-destructive-100 border border-destructive-100/30">
+                    <MicOff className="size-3" />
+                    Muted
+                  </span>
+                )}
+                {thinkingPauseActive && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-300 border border-amber-400/30">
+                    Holding floor ({thinkingPauseRemainingSec}s)
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>
 
-      {/* ── Real-time subtitle ticker ────────────────────────── */}
-      {messages.length > 0 && (
-        <div className="transcript-border">
-          <div className="transcript">
-            <p
-              key={lastMessage}
-              className={cn(
-                "transition-opacity duration-500 opacity-0",
-                "animate-fadeIn opacity-100",
+      {/* Collapsible Live Captions (subtle single-line by default, ADR 0010) */}
+      {callStatus === CallStatus.ACTIVE && (
+        <div className="w-full" data-testid="live-captions-container">
+          {captionsExpanded ? (
+            <div className="rounded-2xl border border-white/10 dark-gradient p-4 max-h-52 overflow-y-auto flex flex-col gap-2.5">
+              {captions.length === 0 ? (
+                <p className="text-xs text-light-400 text-center py-2">
+                  Live captions will appear here as you and the interviewer
+                  speak.
+                </p>
+              ) : (
+                captions.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className={cn(
+                      "flex flex-col gap-0.5 text-sm leading-relaxed",
+                      entry.role === "user" ? "items-end" : "items-start",
+                    )}
+                  >
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-light-400">
+                      {entry.role === "user" ? "You" : "AI Interviewer"}
+                    </span>
+                    <p
+                      className={cn(
+                        "rounded-xl px-3 py-2 max-w-[85%]",
+                        entry.role === "user"
+                          ? "bg-primary-200/15 text-primary-100"
+                          : "bg-dark-200 text-white",
+                      )}
+                    >
+                      {entry.content}
+                    </p>
+                  </div>
+                ))
               )}
-            >
-              {lastMessage}
-            </p>
-          </div>
+              <div ref={captionsEndRef} />
+            </div>
+          ) : (
+            latestCaption && (
+              <button
+                type="button"
+                onClick={() => setCaptionsExpanded(true)}
+                className="w-full text-left rounded-xl border border-white/10 bg-dark-200/70 hover:bg-dark-200 px-4 py-2.5 transition-colors cursor-pointer"
+                title="Click to expand live captions"
+              >
+                <p className="text-xs text-light-100 truncate">
+                  <span className="font-semibold text-primary-200 mr-2">
+                    {latestCaption.role === "user" ? "You:" : "Interviewer:"}
+                  </span>
+                  {latestCaption.content}
+                </p>
+              </button>
+            )
+          )}
         </div>
       )}
 
-      {/* ── Context hint during active call ─────────────────── */}
-      {callStatus === CallStatus.ACTIVE && (
-        <p className="text-center text-light-600 text-xs mt-1 animate-fadeIn">
-          {type === "generate"
-            ? "💬 Answer each question naturally — the AI will collect your preferences"
-            : "🎙️ Speak clearly and take your time — your interview is in progress"}
-        </p>
-      )}
-
-      {/* ── Call / End controls ──────────────────────────────── */}
-      <div className="w-full flex justify-center mt-2">
-        {callStatus !== CallStatus.ACTIVE ? (
+      {/* Call Start Button OR Active In-Call Controls */}
+      {callStatus !== CallStatus.ACTIVE ? (
+        <div className="w-full flex flex-col items-center gap-3 mt-1">
           <button
+            type="button"
             className="relative btn-call"
             onClick={handleCall}
             disabled={callStatus === CallStatus.CONNECTING}
@@ -552,20 +712,30 @@ const Agent = ({
               )}
             />
             <span className="relative">
-              {callStatus === CallStatus.INACTIVE
-                ? "Call"
-                : callStatus === CallStatus.CONNECTING
-                  ? ". . ."
-                  : "Call Again"}
+              {callStatus === CallStatus.CONNECTING
+                ? "Connecting…"
+                : "Start Interview"}
             </span>
           </button>
-        ) : (
-          <button className="btn-disconnect" onClick={handleDisconnect}>
-            End
-          </button>
-        )}
-      </div>
-    </>
+          <p className="text-xs text-light-400 text-center max-w-md">
+            Natural pauses are supported. Use Thinking Pause anytime during the
+            call to hold the floor while organizing your answer.
+          </p>
+        </div>
+      ) : (
+        <CallControlsBar
+          isMuted={isMuted}
+          onToggleMute={() => void handleToggleMute()}
+          thinkingPauseActive={thinkingPauseActive}
+          thinkingPauseRemainingSec={thinkingPauseRemainingSec}
+          onToggleThinkingPause={() => void handleToggleThinkingPause()}
+          captionsExpanded={captionsExpanded}
+          onToggleCaptions={() => setCaptionsExpanded((prev) => !prev)}
+          onEndInterview={() => void handleDisconnect()}
+          requireEndConfirmation={moduleIndex < totalModules - 1}
+        />
+      )}
+    </div>
   );
 };
 

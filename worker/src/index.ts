@@ -8,6 +8,7 @@ import {
 } from "@livekit/agents";
 import * as silero from "@livekit/agents-plugin-silero";
 import * as deepgram from "@livekit/agents-plugin-deepgram";
+import * as livekit from "@livekit/agents-plugin-livekit";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { WorkerApiClient, type EndReason } from "./apiClient.js";
@@ -22,7 +23,9 @@ import type { InterviewJobMetadata } from "./types.js";
 dotenv.config({ path: ".env.local" });
 
 const STATE_TOPIC = "interview.state";
+const CONTROL_TOPIC = "interview.control";
 const WATCHDOG_TICK_MS = 1_000;
+const THINKING_PAUSE_MAX_MS = 20_000;
 
 const IDLE_CHECKIN_MESSAGE =
   "Are you still there? Take a moment if you need, or let me know whenever you are ready to continue.";
@@ -245,12 +248,89 @@ async function runInterviewAgent(ctx: JobContext, meta: InterviewJobMetadata) {
     llm: createLiveVoiceLLM({ temperature: 0.6 }),
     tts: createDeepgramTTS(),
     turnHandling: {
-      endpointing: { minDelay: 800 },
+      // LiveKit Semantic Turn Detector + Silero VAD with adaptive delays (ADR 0008)
+      turnDetection: new livekit.turnDetector.EnglishModel(),
+      endpointing: {
+        mode: "dynamic",
+        minDelay: 600,
+        maxDelay: 2500,
+      },
+      // Natural barge-in during Q&A; opening greeting and closing farewell override allowInterruptions: false (ADR 0010)
+      interruption: {
+        enabled: true,
+        discardAudioIfUninterruptible: true,
+      },
       // Explicitly disabled to protect Net ₹0 Gemini Free Tier RPD (ADR 0008)
       preemptiveGeneration: { enabled: false },
     },
   });
   sessionRef = session;
+
+  const textDecoder = new TextDecoder();
+  let thinkingPauseTimeout: ReturnType<typeof setTimeout> | null = null;
+
+  const setThinkingPauseState = async (
+    active: boolean,
+    autoResumed = false,
+  ): Promise<void> => {
+    if (thinkingPauseTimeout) {
+      clearTimeout(thinkingPauseTimeout);
+      thinkingPauseTimeout = null;
+    }
+
+    sessionState.setThinkingPause(active);
+
+    try {
+      if (active) {
+        session.pauseReplyAuthorization();
+        thinkingPauseTimeout = setTimeout(() => {
+          console.log(
+            "[interview-agent] Thinking Pause 20s cap reached → resuming turn handling.",
+          );
+          void setThinkingPauseState(false, true);
+        }, THINKING_PAUSE_MAX_MS);
+      } else {
+        session.resumeReplyAuthorization();
+      }
+    } catch (err) {
+      console.warn(
+        "[interview-agent] Failed to toggle reply authorization for Thinking Pause:",
+        err,
+      );
+    }
+
+    await publishStateEvent({
+      type: "thinking_pause_state",
+      active,
+      autoResumed,
+      maxDurationSec: THINKING_PAUSE_MAX_MS / 1000,
+    });
+  };
+
+  const handleControlData = (
+    payload: Uint8Array,
+    _participant?: unknown,
+    _kind?: unknown,
+    topic?: string,
+  ) => {
+    if (topic !== CONTROL_TOPIC || sessionState.ended) {
+      return;
+    }
+    try {
+      const raw = textDecoder.decode(payload);
+      const data = JSON.parse(raw) as { type?: string; active?: unknown };
+      if (data.type === "thinking_pause" && typeof data.active === "boolean") {
+        console.log(
+          `[interview-agent] Thinking Pause ${data.active ? "ACTIVATED" : "RESUMED"} by candidate`,
+        );
+        void setThinkingPauseState(data.active, false);
+      }
+    } catch (err) {
+      console.warn("[interview-agent] Invalid control message payload:", err);
+    }
+  };
+
+  ctx.room.on("dataReceived", handleControlData);
 
   let isAgentSpeaking = false;
 
@@ -269,6 +349,10 @@ async function runInterviewAgent(ctx: JobContext, meta: InterviewJobMetadata) {
     if (ev.newState === "listening") {
       sessionState.recordUserActivity();
     }
+    void publishStateEvent({
+      type: "agent_state",
+      state: ev.newState,
+    });
   });
 
   session.on(voice.AgentSessionEventTypes.Error, (ev) => {
@@ -347,6 +431,11 @@ async function runInterviewAgent(ctx: JobContext, meta: InterviewJobMetadata) {
       if (!sessionState.markEnded("hard_cutoff")) return;
       watchdogBusy = true;
       clearInterval(watchdogTimer);
+  if (thinkingPauseTimeout) {
+    clearTimeout(thinkingPauseTimeout);
+    thinkingPauseTimeout = null;
+  }
+  ctx.room.off("dataReceived", handleControlData);
       void (async () => {
         console.log(
           `[interview-agent] Hard cutoff reached at ${tick.elapsedSec}s (${durationPreset}).`,
@@ -396,6 +485,11 @@ async function runInterviewAgent(ctx: JobContext, meta: InterviewJobMetadata) {
       if (!sessionState.markEnded("idle_timeout")) return;
       watchdogBusy = true;
       clearInterval(watchdogTimer);
+  if (thinkingPauseTimeout) {
+    clearTimeout(thinkingPauseTimeout);
+    thinkingPauseTimeout = null;
+  }
+  ctx.room.off("dataReceived", handleControlData);
       void (async () => {
         console.log(
           `[interview-agent] Idle auto-disconnect triggered after 45s silence.`,
@@ -465,6 +559,11 @@ async function runInterviewAgent(ctx: JobContext, meta: InterviewJobMetadata) {
   });
 
   clearInterval(watchdogTimer);
+  if (thinkingPauseTimeout) {
+    clearTimeout(thinkingPauseTimeout);
+    thinkingPauseTimeout = null;
+  }
+  ctx.room.off("dataReceived", handleControlData);
 
   if (!sessionState.ended) {
     sessionState.markEnded("disconnected");
