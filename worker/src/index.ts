@@ -8,27 +8,26 @@ import {
 } from "@livekit/agents";
 import * as silero from "@livekit/agents-plugin-silero";
 import * as deepgram from "@livekit/agents-plugin-deepgram";
-import * as google from "@livekit/agents-plugin-google";
-import * as elevenlabs from "@livekit/agents-plugin-elevenlabs";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
+import { WorkerApiClient } from "./apiClient.js";
 import { InterviewAgent } from "./interviewAgent.js";
+import { createLiveVoiceLLM } from "./llm.js";
 import type { InterviewJobMetadata } from "./types.js";
 
 dotenv.config({ path: ".env.local" });
 
 // ─────────────────────────────────────────────────────────────────────
-// Shared TTS factory — ElevenLabs Rachel, turbo streaming (~250 ms)
+// Shared TTS factory — Deepgram Aura-2 (Net ₹0 via Deepgram $200 credit, ADR 0006)
 // ─────────────────────────────────────────────────────────────────────
-function createRachelTTS(): elevenlabs.TTS {
-  return new elevenlabs.TTS({
-    voiceId: "21m00Tcm4TlvDq8ikWAM", // Rachel
-    modelID: "eleven_turbo_v2_5",
+function createDeepgramTTS(): deepgram.TTS {
+  return new deepgram.TTS({
+    model: "aura-2-asteria-en",
   });
 }
 
 // ─────────────────────────────────────────────────────────────────────
-// Shared STT factory — Deepgram Nova-3 streaming
+// Shared STT factory — Deepgram Nova-3 streaming with MIP opt-out (ADR 0006)
 // ─────────────────────────────────────────────────────────────────────
 function createDeepgramSTT(): deepgram.STT {
   return new deepgram.STT({
@@ -37,25 +36,12 @@ function createDeepgramSTT(): deepgram.STT {
     smartFormat: true,
     interimResults: true,
     endpointing: 300,
+    mipOptOut: true,
   });
 }
 
 // ─────────────────────────────────────────────────────────────────────
-// Shared LLM factory — Gemini 3 Flash (fastest available)
-// NOTE: model name must be in ChatModels list from @livekit/agents-plugin-google
-// ─────────────────────────────────────────────────────────────────────
-function createGeminiLLM(temperature = 0.7): google.LLM {
-  return new google.LLM({
-    model: "gemini-3-flash-preview",
-    temperature,
-  });
-}
-
-// ─────────────────────────────────────────────────────────────────────
-// Single export default agent — routes on metadata.mode
-// The worker registers with NO agentName (catch-all).
-// The token route must NOT set agentName in RoomAgentDispatch
-// for automatic catch-all dispatch to work.
+// Single export default agent — dispatches on lightweight ID-only metadata (ADR 0007)
 // ─────────────────────────────────────────────────────────────────────
 export default defineAgent({
   prewarm: async (proc: JobProcess) => {
@@ -74,9 +60,16 @@ export default defineAgent({
     try {
       const rawMeta = ctx.job.metadata ?? "{}";
       console.log("[worker] Raw metadata:", rawMeta);
-      meta = JSON.parse(rawMeta);
+      meta = JSON.parse(rawMeta) as InterviewJobMetadata;
     } catch (e) {
       console.error("[worker] CRITICAL: Metadata parse failure", e);
+      return;
+    }
+
+    if (!meta.attemptId || !meta.interviewId) {
+      console.error(
+        "[worker] CRITICAL: Missing required attemptId or interviewId in job metadata",
+      );
       return;
     }
 
@@ -90,36 +83,57 @@ export default defineAgent({
 // ─────────────────────────────────────────────────────────────────────
 async function runInterviewAgent(ctx: JobContext, meta: InterviewJobMetadata) {
   const vad = ctx.proc.userData.vad as silero.VAD;
+  const apiClient = new WorkerApiClient();
 
   console.log(
-    `[interview-agent] Starting for ${meta.userName}, interview: ${meta.interviewId}`,
+    `[interview-agent] Fetching attempt context for attempt=${meta.attemptId}, interview=${meta.interviewId}`,
   );
 
-  // The agent holds instructions + optional per-agent overrides.
-  // STT/LLM/TTS defaults come from the session; agent can override.
-  const agent = new InterviewAgent(
-    meta.userName ?? "Candidate",
-    [],
-  );
+  let questions: string[] = [];
+  let resolvedUserName = meta.userName ?? "Candidate";
+
+  try {
+    const context = await apiClient.getAttemptContext(meta.attemptId);
+    if (context.userName) {
+      resolvedUserName = context.userName;
+    }
+    if (context.interview.plan?.modules?.length) {
+      questions = context.interview.plan.modules.map((m) => m.anchorQuestion);
+    } else if (context.interview.questions?.length) {
+      questions = context.interview.questions;
+    }
+    console.log(
+      `[interview-agent] Loaded plan for ${resolvedUserName} (${questions.length} modules)`,
+    );
+  } catch (err) {
+    console.error(
+      "[interview-agent] CRITICAL: Failed to fetch attempt context from Next.js API",
+      err,
+    );
+    return;
+  }
+
+  const agent = new InterviewAgent(resolvedUserName, questions);
 
   const session = new voice.AgentSession({
     vad,
     stt: createDeepgramSTT(),
-    llm: createGeminiLLM(0.7),
-    tts: createRachelTTS(),
+    llm: createLiveVoiceLLM({ temperature: 0.6 }),
+    tts: createDeepgramTTS(),
     turnHandling: {
       endpointing: { minDelay: 800 },
+      // Explicitly disabled to protect Net ₹0 Gemini Free Tier RPD (ADR 0008)
+      preemptiveGeneration: { enabled: false },
     },
   });
 
-  session.on(voice.AgentSessionEventTypes.UserInputTranscribed, (ev: any) => {
-    const text = ev?.message?.textContent || ev?.transcript || "";
+  session.on(voice.AgentSessionEventTypes.UserInputTranscribed, (ev) => {
+    const text = ev?.transcript ?? "";
     if (text) console.log(`[interview-agent] USER SAID: "${text}"`);
   });
 
-  session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev: any) => {
-    const state = typeof ev === "string" ? ev : ev?.state;
-    console.log(`[interview-agent] STATE: ${state}`);
+  session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
+    console.log(`[interview-agent] STATE: ${ev.newState}`);
   });
 
   session.on(voice.AgentSessionEventTypes.Error, (ev) => {
@@ -130,7 +144,6 @@ async function runInterviewAgent(ctx: JobContext, meta: InterviewJobMetadata) {
     console.log("[interview-agent] Agent is starting to speak...");
   });
 
-  // Start the session — agent joins the room and begins listening
   console.log("[interview-agent] Calling session.start()...");
   await session.start({ room: ctx.room, agent });
   console.log("[interview-agent] session.start() completed");
@@ -138,14 +151,13 @@ async function runInterviewAgent(ctx: JobContext, meta: InterviewJobMetadata) {
   console.log("[interview-agent] Generating first response...");
   const handle = session.generateReply({
     instructions: `
-      Open with a warm, professional greeting for ${meta.userName ?? "the candidate"}.
+      Open with a warm, professional greeting for ${resolvedUserName}.
       Thank them for their time. Tell them you will begin the interview now.
       Then ask the first question from your list immediately.
     `,
   });
   console.log("[interview-agent] generateReply handle created:", !!handle);
 
-  // ── Collect in-memory transcript ────────────────────────────────
   const transcript: { role: string; content: string }[] = [];
 
   session.on(voice.AgentSessionEventTypes.ConversationItemAdded, (ev) => {
@@ -164,7 +176,6 @@ async function runInterviewAgent(ctx: JobContext, meta: InterviewJobMetadata) {
     }
   });
 
-  // ── Wait for session to close ────────────────────────────────────
   await new Promise<void>((resolve) => {
     ctx.room.once("disconnected", () => {
       console.log("[interview-agent] Room disconnected → resolving.");
@@ -180,27 +191,15 @@ async function runInterviewAgent(ctx: JobContext, meta: InterviewJobMetadata) {
     `[interview-agent] Ended. Transcript turns: ${transcript.length}`,
   );
 
-  // ── POST transcript → Next.js for Gemini feedback generation ────
   if (transcript.length > 0 && meta.interviewId && meta.userId) {
-    const baseUrl = process.env.NEXTJS_BASE_URL ?? "http://localhost:3000";
     try {
-      const res = await fetch(`${baseUrl}/api/interviews/feedback`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          interviewId: meta.interviewId,
-          userId: meta.userId,
-          transcript,
-        }),
+      await apiClient.submitFeedback({
+        attemptId: meta.attemptId,
+        interviewId: meta.interviewId,
+        userId: meta.userId,
+        transcript,
       });
-      if (!res.ok) {
-        console.error(
-          "[interview-agent] Feedback POST failed:",
-          await res.text(),
-        );
-      } else {
-        console.log("[interview-agent] Feedback saved ✓");
-      }
+      console.log("[interview-agent] Feedback saved ✓");
     } catch (err) {
       console.error("[interview-agent] Feedback POST error:", err);
     }
@@ -208,7 +207,7 @@ async function runInterviewAgent(ctx: JobContext, meta: InterviewJobMetadata) {
 }
 
 // ─────────────────────────────────────────────────────────────────────
-// Bootstrap — register this file as the default catch-all worker
+// Bootstrap — register this file as the interview_bot worker
 // ─────────────────────────────────────────────────────────────────────
 cli.runApp(
   new ServerOptions({
