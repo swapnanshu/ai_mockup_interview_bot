@@ -2,8 +2,8 @@ import { llm } from "@livekit/agents";
 import * as google from "@livekit/agents-plugin-google";
 import * as openai from "@livekit/agents-plugin-openai";
 
-export const PRIMARY_LIVE_LLM_MODEL = "gemini-2.5-flash";
-export const FALLBACK_GROQ_MODEL = "llama-3.3-70b-versatile";
+export const PRIMARY_LIVE_LLM_MODEL = "gemini-3.5-flash-lite";
+export const FALLBACK_GROQ_MODEL = "openai/gpt-oss-20b";
 export const GROQ_BASE_URL = "https://api.groq.com/openai/v1";
 
 export interface PrimaryGeminiLLMOptions {
@@ -34,25 +34,31 @@ export interface LiveVoiceLLMOptions {
 export function createPrimaryGeminiLLM(
   opts: PrimaryGeminiLLMOptions = {},
 ): google.LLM {
+  const model =
+    opts.model ?? process.env.LIVE_LLM_MODEL ?? PRIMARY_LIVE_LLM_MODEL;
+
   return new google.LLM({
-    model: opts.model ?? process.env.LIVE_LLM_MODEL ?? PRIMARY_LIVE_LLM_MODEL,
+    model,
     apiKey:
       opts.apiKey ??
       process.env.GOOGLE_API_KEY ??
       process.env.GOOGLE_GENERATIVE_AI_API_KEY,
     temperature: opts.temperature ?? 0.6,
-    thinkingConfig: { thinkingBudget: 0 },
+    ...(model.startsWith("gemini-2.5")
+      ? { thinkingConfig: { thinkingBudget: 0 } }
+      : {}),
   });
 }
 
 /**
- * Fallback live voice LLM: OpenAI-compatible Groq Llama 3.3 70B for 429/outage failover (ADR 0008).
+ * Fallback live voice LLM: OpenAI-compatible Groq model for 429/outage failover (ADR 0008).
  */
 export function createGroqFallbackLLM(
   opts: GroqFallbackLLMOptions = {},
 ): openai.LLM {
   return openai.LLM.withGroq({
-    model: opts.model ?? FALLBACK_GROQ_MODEL,
+    model:
+      opts.model ?? process.env.FALLBACK_GROQ_MODEL ?? FALLBACK_GROQ_MODEL,
     baseURL: opts.baseURL ?? GROQ_BASE_URL,
     apiKey: opts.apiKey ?? process.env.GROQ_API_KEY,
     temperature: opts.temperature ?? 0.6,
@@ -92,7 +98,8 @@ export function createLiveVoiceLLM(opts: LiveVoiceLLMOptions = {}): llm.LLM {
 
   const adapter = new llm.FallbackAdapter({
     llms: [primary, fallback],
-    attemptTimeout: opts.attemptTimeout ?? 8.0,
+    // Gemini 3.5+ rejects RPC deadlines below 10s (INVALID_ARGUMENT)
+    attemptTimeout: opts.attemptTimeout ?? 15.0,
     maxRetryPerLLM: opts.maxRetryPerLLM ?? 0,
   });
 

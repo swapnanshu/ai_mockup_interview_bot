@@ -118,16 +118,33 @@ const Agent = ({
     setFeedStep(0);
 
     try {
-      // POST — body carries questions array without URL-length limits
+      if (!interviewId) {
+        throw new Error("Missing interviewId");
+      }
+
+      // Create an immutable Attempt first (ADR 0005 / ADR 0007)
+      const attemptResp = await fetch("/api/attempts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ interviewId }),
+      });
+
+      if (!attemptResp.ok) {
+        const err = await attemptResp
+          .json()
+          .catch(() => ({ error: "Failed to initialize interview attempt" }));
+        throw new Error(err.error ?? `HTTP ${attemptResp.status}`);
+      }
+
+      const { attemptId } = await attemptResp.json();
+
+      // Request LiveKit token with lightweight ID-only dispatch metadata
       const resp = await fetch("/api/livekit/token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          mode: type,
           interviewId,
-          feedbackId,
-          questions,
-          agentName: "interview_bot",
+          attemptId,
         }),
       });
 
@@ -196,6 +213,10 @@ const Agent = ({
 
       room.on(RoomEvent.ParticipantDisconnected, (p) => {
         console.log("[Room] Participant disconnected:", p.identity);
+        if (!p.isLocal) {
+          setIsSpeaking(false);
+          void room.disconnect();
+        }
       });
 
       room.on(RoomEvent.ConnectionStateChanged, (state) => {
