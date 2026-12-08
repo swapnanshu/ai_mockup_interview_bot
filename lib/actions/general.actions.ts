@@ -31,6 +31,33 @@ export async function getInterviewById(id: string): Promise<Interview | null> {
 }
 
 /**
+ * Fetches all Attempts owned by `userId` in a single batched Firestore query,
+ * eliminating N+1 reads on the dashboard.
+ */
+export async function getAttemptsByUserId(
+  userId: string,
+): Promise<AttemptDoc[]> {
+  if (!userId) return [];
+
+  const querySnapshot = await db
+    .collection("attempts")
+    .where("userId", "==", userId)
+    .get();
+
+  if (querySnapshot.empty) return [];
+
+  return querySnapshot.docs
+    .map((doc: QueryDocumentSnapshot) => ({
+      id: doc.id,
+      ...doc.data(),
+    }) as AttemptDoc)
+    .sort(
+      (a: AttemptDoc, b: AttemptDoc) =>
+        (b.attemptNumber ?? 0) - (a.attemptNumber ?? 0),
+    );
+}
+
+/**
  * Fetches all immutable Attempts for an interview owned by `userId`,
  * sorted newest first by `attemptNumber`.
  */

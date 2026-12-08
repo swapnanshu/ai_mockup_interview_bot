@@ -1,23 +1,13 @@
 import dayjs from "dayjs";
-import type { QueryDocumentSnapshot } from "firebase-admin/firestore";
-import Image from "next/image";
 import Link from "next/link";
 import React from "react";
+import { Calendar, Star } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { db } from "@/firebase/admin";
-import { getRandomInterviewCover } from "@/lib/utils";
-import { TechStackIcons } from "./TechStackIcons";
+import { InterviewBadge } from "@/app/components/InterviewBadge";
+import { TechStackIcons } from "@/app/components/TechStackIcons";
 
-interface V1InterviewCardProps extends InterviewCardProps {
-  setupMode?: "tailored" | "curated";
-  durationPreset?: "quick_drill" | "full_mock";
-  interviewType?: "technical" | "behavioral" | "mixed";
-  level?: string;
-  coverImage?: string;
-}
-
-interface AttemptSummary {
+export interface InterviewAttemptSummary {
   id: string;
   attemptNumber: number;
   status: string;
@@ -29,39 +19,30 @@ interface AttemptSummary {
   };
 }
 
-const InterviewCard = async ({
+interface V1InterviewCardProps extends InterviewCardProps {
+  setupMode?: "tailored" | "curated";
+  trackId?: string;
+  durationPreset?: "quick_drill" | "full_mock";
+  interviewType?: "technical" | "behavioral" | "mixed";
+  level?: string;
+  attemptCount?: number;
+  latestAttempt?: InterviewAttemptSummary | null;
+}
+
+const InterviewCard = ({
   id,
-  userId,
   role,
   type,
   techstack,
   createdAt,
   setupMode,
+  trackId,
   durationPreset,
   interviewType,
   level,
-  coverImage,
+  attemptCount = 0,
+  latestAttempt = null,
 }: V1InterviewCardProps) => {
-  let attemptCount = 0;
-  let latestAttempt: AttemptSummary | null = null;
-
-  if (userId && id) {
-    const attemptsSnap = await db
-      .collection("attempts")
-      .where("interviewId", "==", id)
-      .where("userId", "==", userId)
-      .get();
-
-    if (!attemptsSnap.empty) {
-      const attempts: AttemptSummary[] = attemptsSnap.docs
-        .map((doc: QueryDocumentSnapshot) => ({ id: doc.id, ...doc.data() }) as AttemptSummary)
-        .sort((a: AttemptSummary, b: AttemptSummary) => (b.attemptNumber ?? 0) - (a.attemptNumber ?? 0));
-      attemptCount = attempts.length;
-      latestAttempt =
-        attempts.find((a: AttemptSummary) => a.status === "ready" && a.feedback) ?? attempts[0];
-    }
-  }
-
   const displayType = interviewType || type || "mixed";
   const normalizedType = /mix/gi.test(displayType)
     ? "Mixed"
@@ -97,74 +78,85 @@ const InterviewCard = async ({
   ).format("MMM D, YYYY");
 
   return (
-    <div className="card-border w-[360px] max-sm:w-full min-h-96">
-      <div className="card-interview">
-        <div>
-          <div className="absolute top-0 right-0 flex items-center gap-1.5 px-3 py-1.5 rounded-bl-lg bg-light-600">
-            <p className="badge-text">{normalizedType}</p>
+    <article className="card-border w-full h-full">
+      <div className="card-interview h-full gap-6">
+        <div className="flex flex-col gap-3">
+          {/* Top Row: Apt Medallion + Type Pill */}
+          <div className="flex items-start justify-between gap-3">
+            <InterviewBadge
+              setupMode={setupMode}
+              trackId={trackId}
+              role={role}
+              techstack={techstack}
+              interviewType={displayType}
+              size="md"
+            />
+            <span className="rounded-full border border-light-800 bg-dark-300/90 px-3 py-1 text-xs font-semibold text-primary-100 capitalize">
+              {normalizedType}
+            </span>
           </div>
 
-          <Image
-            className="rounded-full object-fit size-[60px]"
-            src={coverImage || getRandomInterviewCover()}
-            alt="interview-cover"
-            width={60}
-            height={60}
-          />
+          {/* Role Title */}
+          <h3 className="text-xl font-semibold text-white capitalize leading-snug mt-1">
+            {role} Interview
+          </h3>
 
-          <h3 className="mt-5 capitalize">{role} Interview</h3>
-
-          <div className="flex flex-wrap items-center gap-1.5 mt-2">
+          {/* Metadata Pills */}
+          <div className="flex flex-wrap items-center gap-1.5">
             {setupLabel && (
-              <span className="rounded-full bg-dark-300 border border-light-800 px-2.5 py-0.5 text-[11px] font-medium text-primary-200">
+              <span className="rounded-full bg-primary-200/10 border border-primary-200/25 px-2.5 py-0.5 text-xs font-medium text-primary-100">
                 {setupLabel}
               </span>
             )}
             {durationLabel && (
-              <span className="rounded-full bg-dark-300 border border-light-800 px-2.5 py-0.5 text-[11px] font-medium text-light-100">
+              <span className="rounded-full bg-dark-300 border border-light-800 px-2.5 py-0.5 text-xs font-medium text-light-100">
                 {durationLabel}
               </span>
             )}
             {level && (
-              <span className="rounded-full bg-dark-300 border border-light-800 px-2.5 py-0.5 text-[11px] font-medium text-light-400 capitalize">
+              <span className="rounded-full bg-dark-300 border border-light-800 px-2.5 py-0.5 text-xs font-medium text-light-400 capitalize">
                 {level}
               </span>
             )}
             {attemptCount > 0 && (
-              <span className="rounded-full bg-primary-200/15 px-2.5 py-0.5 text-[11px] font-medium text-primary-200">
+              <span className="rounded-full bg-emerald-500/15 border border-emerald-400/25 px-2.5 py-0.5 text-xs font-medium text-emerald-300">
                 {attemptCount} {attemptCount === 1 ? "attempt" : "attempts"}
               </span>
             )}
           </div>
 
-          <div className="flex flex-row gap-5 mt-3">
-            <div className="flex flex-row gap-2 items-center">
-              <Image
-                src="/calendar.svg"
-                alt="calendar"
-                width={22}
-                height={22}
-              />
-              <p>{formattedDate}</p>
-            </div>
-            <div className="flex flex-row gap-2 items-center">
-              <Image src="/star.svg" alt="star" width={22} height={22} />
-              <p>
+          {/* Date & Score Row */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-light-400 pt-1">
+            <span className="inline-flex items-center gap-1.5">
+              <Calendar className="size-3.5 text-light-400" aria-hidden="true" />
+              <span>{formattedDate}</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-light-100">
+              <Star className="size-3.5 text-primary-200" aria-hidden="true" />
+              <span>
                 {score !== null ? `${score}/100` : "---/100"}
                 {band ? ` · ${band}` : ""}
-              </p>
-            </div>
+              </span>
+            </span>
           </div>
 
-          <p className="line-clamp-2 mt-4">{assessmentText}</p>
+          {/* Summary Copy */}
+          <p className="line-clamp-2 text-sm text-light-400 leading-relaxed">
+            {assessmentText}
+          </p>
         </div>
 
-        <div className="flex flex-row justify-between items-center gap-2">
+        {/* Footer: Tech Stack + Actions */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-light-800/70">
           <TechStackIcons techStack={techstack} />
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 ml-auto">
             {hasReport ? (
               <>
-                <Button asChild variant="outline" className="btn-secondary text-xs px-3">
+                <Button
+                  asChild
+                  variant="outline"
+                  className="btn-secondary text-xs px-3.5 border border-light-800"
+                >
                   <Link href={`/interview/${id}`}>Retake</Link>
                 </Button>
                 <Button asChild className="btn-primary text-xs px-4">
@@ -172,14 +164,14 @@ const InterviewCard = async ({
                 </Button>
               </>
             ) : (
-              <Button asChild className="btn-primary">
+              <Button asChild className="btn-primary text-xs px-4">
                 <Link href={`/interview/${id}`}>Start Interview</Link>
               </Button>
             )}
           </div>
         </div>
       </div>
-    </div>
+    </article>
   );
 };
 

@@ -10,7 +10,6 @@ import { z } from "zod";
 import { db } from "@/firebase/admin";
 import { getCurrentUser } from "@/lib/actions/auth.actions";
 import type { CandidateProfile } from "@/lib/resume/parseResume";
-import { getRandomInterviewCover } from "@/lib/utils";
 
 const ASSESSMENT_ZONES = [
   "Technical & Domain Mastery",
@@ -184,7 +183,6 @@ ${profileContext}`,
       anchorQuestion: sanitizeVoiceQuestion(mod.anchorQuestion),
     }));
 
-    const coverImage = getRandomInterviewCover();
     const createdAt = new Date().toISOString();
 
     const interviewDoc: Record<string, unknown> = {
@@ -208,7 +206,6 @@ ${profileContext}`,
         modules: normalizedModules,
         rubricCalibrationNotes: generated.rubricCalibrationNotes,
       },
-      coverImage,
       createdAt,
       // Compatibility fields for legacy [id] page until M4
       type: input.interviewType,

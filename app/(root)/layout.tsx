@@ -1,9 +1,8 @@
-import { getCurrentUser } from "@/lib/actions/auth.actions";
-import { BRAND } from "@/constants/brand";
-import Image from "next/image";
-import Link from "next/link";
-import { redirect } from "next/navigation";
 import { ReactNode } from "react";
+import { redirect } from "next/navigation";
+
+import { Navbar } from "@/app/components/Navbar";
+import { getCurrentUser } from "@/lib/actions/auth.actions";
 
 const RootLayout = async ({ children }: { children: ReactNode }) => {
   const user = await getCurrentUser();
@@ -12,16 +11,20 @@ const RootLayout = async ({ children }: { children: ReactNode }) => {
   }
 
   return (
-    <div className="root-layout">
-      <nav aria-label="Primary">
-        <Link href="/" className="flex gap-2 items-center w-fit">
-          <Image src="/logo.svg" alt="" width={38} height={32} aria-hidden="true" />
-          <span className="text-2xl font-semibold text-primary-100">
-            {BRAND.name}
-          </span>
-        </Link>
-      </nav>
-      <main id="main-content">{children}</main>
+    <div className="root-layout !mt-0 pt-0">
+      <Navbar
+        user={{
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          candidateProfile: user.candidateProfile
+            ? { headline: user.candidateProfile.headline }
+            : null,
+        }}
+      />
+      <main id="main-content" className="flex flex-col gap-10">
+        {children}
+      </main>
     </div>
   );
 };
