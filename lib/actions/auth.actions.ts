@@ -25,7 +25,7 @@ export async function signUp(params: SignUpParams) {
 
     return {
       success: true,
-      message: "Account created succesfully, Please sibn in",
+      message: "Account created successfully. Please sign in.",
     };
   } catch (error: any) {
     console.error("Error creating user:", error);
@@ -57,6 +57,11 @@ export async function signIn(params: SignInParams) {
       };
 
     await setSessionCookie(idToken);
+
+    return {
+      success: true,
+      message: "Signed in successfully.",
+    };
   } catch (error: any) {
     console.error("Error fetching user:", error);
 
@@ -110,6 +115,12 @@ export async function getCurrentUser(): Promise<User | null> {
     // Invalid or expired session
     return null;
   }
+}
+
+export async function signOut() {
+  const cookieStore = await cookies();
+  cookieStore.delete("session");
+  return { success: true };
 }
 
 // Check if user is authenticated
