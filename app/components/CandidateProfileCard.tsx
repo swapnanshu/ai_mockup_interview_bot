@@ -16,6 +16,8 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ApiFetchError, apiFetch } from "@/lib/http/apiFetch";
+import { toFriendlyError } from "@/lib/errors/userFriendlyError";
 import type { CandidateProfile } from "@/lib/resume/parseResume";
 
 const MAX_CLIENT_FILE_BYTES = 2 * 1024 * 1024;
@@ -29,9 +31,12 @@ export default function CandidateProfileCard({
   initialProfile,
   onProfileChange,
 }: CandidateProfileCardProps) {
-  const [profile, setProfile] = useState<CandidateProfile | null>(initialProfile);
+  const [profile, setProfile] = useState<CandidateProfile | null>(
+    initialProfile
+  );
   const [isUploading, setIsUploading] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [showPasteInput, setShowPasteInput] = useState(false);
   const [pastedText, setPastedText] = useState("");
@@ -60,9 +65,9 @@ export default function CandidateProfileCard({
     setErrorMsg(null);
 
     if (file.size > MAX_CLIENT_FILE_BYTES) {
-      const msg = "File exceeds 2 MB limit. Please upload a smaller PDF/DOCX or paste your resume.";
-      setErrorMsg(msg);
-      toast.error(msg);
+      const friendly = toFriendlyError(413, "upload");
+      setErrorMsg(friendly.message);
+      toast.error(friendly.title, { description: friendly.message });
       return;
     }
 
@@ -71,19 +76,20 @@ export default function CandidateProfileCard({
       const formData = new FormData();
       formData.append("file", file);
 
-      const res = await fetch("/api/profile/resume", {
+      const data = await apiFetch<{
+        success?: boolean;
+        candidateProfile?: CandidateProfile;
+      }>("/api/profile/resume", {
         method: "POST",
         body: formData,
+        context: "upload",
       });
-      const data = await res.json();
 
-      if (!res.ok || !data.success) {
-        const msg = data.error || "Could not parse resume file.";
-        setErrorMsg(msg);
-        if (data.code === "UNREADABLE_RESUME") {
-          setShowPasteInput(true);
-        }
-        toast.error(msg);
+      if (!data.success || !data.candidateProfile) {
+        const friendly = toFriendlyError(422, "upload");
+        setErrorMsg(friendly.message);
+        setShowPasteInput(true);
+        toast.error(friendly.title, { description: friendly.message });
         return;
       }
 
@@ -91,10 +97,19 @@ export default function CandidateProfileCard({
       setShowPasteInput(false);
       setPastedText("");
       toast.success("Candidate profile saved from resume.");
-    } catch {
-      const msg = "Network error while uploading resume.";
-      setErrorMsg(msg);
-      toast.error(msg);
+    } catch (err) {
+      if (err instanceof ApiFetchError && err.status === 401) {
+        return;
+      }
+      if (err instanceof ApiFetchError && err.status === 422) {
+        setShowPasteInput(true);
+      }
+      const friendly =
+        err instanceof ApiFetchError
+          ? err.friendly
+          : toFriendlyError(err, "upload");
+      setErrorMsg(friendly.message);
+      toast.error(friendly.title, { description: friendly.message });
     } finally {
       setIsUploading(false);
     }
@@ -109,17 +124,20 @@ export default function CandidateProfileCard({
 
     setIsUploading(true);
     try {
-      const res = await fetch("/api/profile/resume", {
+      const data = await apiFetch<{
+        success?: boolean;
+        candidateProfile?: CandidateProfile;
+      }>("/api/profile/resume", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pastedText }),
+        context: "upload",
       });
-      const data = await res.json();
 
-      if (!res.ok || !data.success) {
-        const msg = data.error || "Could not parse pasted resume.";
-        setErrorMsg(msg);
-        toast.error(msg);
+      if (!data.success || !data.candidateProfile) {
+        const friendly = toFriendlyError(422, "upload");
+        setErrorMsg(friendly.message);
+        toast.error(friendly.title, { description: friendly.message });
         return;
       }
 
@@ -127,10 +145,16 @@ export default function CandidateProfileCard({
       setShowPasteInput(false);
       setPastedText("");
       toast.success("Candidate profile saved.");
-    } catch {
-      const msg = "Network error while saving resume text.";
-      setErrorMsg(msg);
-      toast.error(msg);
+    } catch (err) {
+      if (err instanceof ApiFetchError && err.status === 401) {
+        return;
+      }
+      const friendly =
+        err instanceof ApiFetchError
+          ? err.friendly
+          : toFriendlyError(err, "upload");
+      setErrorMsg(friendly.message);
+      toast.error(friendly.title, { description: friendly.message });
     } finally {
       setIsUploading(false);
     }
@@ -140,17 +164,33 @@ export default function CandidateProfileCard({
     setIsDeleting(true);
     setErrorMsg(null);
     try {
-      const res = await fetch("/api/profile/resume", { method: "DELETE" });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        toast.error(data.error || "Failed to delete profile.");
+      const data = await apiFetch<{ success?: boolean }>(
+        "/api/profile/resume",
+        {
+          method: "DELETE",
+          context: "api",
+        }
+      );
+
+      if (!data.success) {
+        const friendly = toFriendlyError(500, "api");
+        toast.error(friendly.title, { description: friendly.message });
         return;
       }
+
       updateProfileState(null);
       setIsEditing(false);
+      setConfirmingDelete(false);
       toast.success("Candidate profile deleted.");
-    } catch {
-      toast.error("Network error while deleting profile.");
+    } catch (err) {
+      if (err instanceof ApiFetchError && err.status === 401) {
+        return;
+      }
+      const friendly =
+        err instanceof ApiFetchError
+          ? err.friendly
+          : toFriendlyError(err, "api");
+      toast.error(friendly.title, { description: friendly.message });
     } finally {
       setIsDeleting(false);
     }
@@ -158,6 +198,7 @@ export default function CandidateProfileCard({
 
   const startEditing = () => {
     if (!profile) return;
+    setConfirmingDelete(false);
     setEditHeadline(profile.headline);
     setEditYears(
       typeof profile.yearsExperience === "number"
@@ -206,7 +247,10 @@ export default function CandidateProfileCard({
 
     setIsSavingEdit(true);
     try {
-      const res = await fetch("/api/profile/resume", {
+      const data = await apiFetch<{
+        success?: boolean;
+        candidateProfile?: CandidateProfile;
+      }>("/api/profile/resume", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -216,68 +260,123 @@ export default function CandidateProfileCard({
           experienceSummary,
           projectsSummary,
         }),
+        context: "api",
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        toast.error(data.error || "Failed to update profile.");
+
+      if (!data.success || !data.candidateProfile) {
+        const friendly = toFriendlyError(500, "api");
+        toast.error(friendly.title, { description: friendly.message });
         return;
       }
+
       updateProfileState(data.candidateProfile);
       setIsEditing(false);
       toast.success("Candidate profile updated.");
-    } catch {
-      toast.error("Network error while updating profile.");
+    } catch (err) {
+      if (err instanceof ApiFetchError && err.status === 401) {
+        return;
+      }
+      const friendly =
+        err instanceof ApiFetchError
+          ? err.friendly
+          : toFriendlyError(err, "api");
+      toast.error(friendly.title, { description: friendly.message });
     } finally {
       setIsSavingEdit(false);
     }
   };
 
   return (
-    <div className="rounded-2xl border border-light-800 bg-dark-200/70 p-5 space-y-4">
+    <div className="rounded-2xl border border-light-800 bg-dark-200/70 p-4 sm:p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h4 className="text-base font-semibold text-white flex items-center gap-2">
-            <FileText className="size-4 text-primary-200" />
+          <h3 className="text-base font-semibold text-white flex items-center gap-2">
+            <FileText
+              className="size-4 text-primary-200 shrink-0"
+              aria-hidden="true"
+            />
             Candidate Profile (Optional Resume)
-          </h4>
+          </h3>
           <p className="text-xs text-light-400 mt-0.5">
-            Parsed in memory only — no raw PDF/DOCX files are stored. Reusable across interviews.
+            Parsed in memory only — no raw PDF/DOCX files are stored. Reusable
+            across interviews.
           </p>
         </div>
 
         {profile && !isEditing && (
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={startEditing}
-              className="border-light-800 bg-dark-300 text-light-100 hover:bg-dark-300/80"
-            >
-              <Pencil className="size-3.5" />
-              Edit
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              onClick={handleDelete}
-              disabled={isDeleting}
-            >
-              {isDeleting ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <Trash2 className="size-3.5" />
-              )}
-              Delete
-            </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {confirmingDelete ? (
+              <div
+                role="alertdialog"
+                aria-label="Confirm deleting saved candidate profile"
+                className="flex items-center gap-2 rounded-full border border-destructive-100/40 bg-destructive-100/10 px-3 py-1"
+              >
+                <span className="text-xs text-light-100">Delete profile?</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setConfirmingDelete(false)}
+                  disabled={isDeleting}
+                  className="h-7 px-2.5 text-xs"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  onClick={handleDelete}
+                  disabled={isDeleting}
+                  className="h-7 px-2.5 text-xs"
+                >
+                  {isDeleting ? (
+                    <Loader2
+                      className="size-3.5 animate-spin"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    "Confirm"
+                  )}
+                </Button>
+              </div>
+            ) : (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={startEditing}
+                  className="border-light-800 bg-dark-300 text-light-100 hover:bg-dark-300/80"
+                >
+                  <Pencil className="size-3.5" aria-hidden="true" />
+                  Edit
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => setConfirmingDelete(true)}
+                  disabled={isDeleting}
+                >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  Delete
+                </Button>
+              </>
+            )}
           </div>
         )}
       </div>
 
       {errorMsg && (
-        <div className="flex items-start gap-2 rounded-lg border border-destructive-100/40 bg-destructive-100/10 p-3 text-xs text-destructive-100">
-          <AlertCircle className="size-4 shrink-0 mt-0.5" />
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-lg border border-destructive-100/40 bg-destructive-100/10 p-3 text-xs text-destructive-100"
+        >
+          <AlertCircle
+            className="size-4 shrink-0 mt-0.5"
+            aria-hidden="true"
+          />
           <span>{errorMsg}</span>
         </div>
       )}
@@ -320,24 +419,28 @@ export default function CandidateProfileCard({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="profile-experience">Experience Highlights (one per line, max 8)</Label>
+            <Label htmlFor="profile-experience">
+              Experience Highlights (one per line, max 8)
+            </Label>
             <textarea
               id="profile-experience"
               rows={4}
               value={editExperience}
               onChange={(e) => setEditExperience(e.target.value)}
-              className="w-full rounded-md border border-light-800 bg-dark-300 px-3 py-2 text-sm text-white outline-none focus:border-primary-200"
+              className="w-full rounded-md border border-light-800 bg-dark-300 px-3 py-2 text-sm text-white focus:border-primary-200"
             />
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="profile-projects">Projects Summary (one per line, max 6)</Label>
+            <Label htmlFor="profile-projects">
+              Projects Summary (one per line, max 6)
+            </Label>
             <textarea
               id="profile-projects"
               rows={3}
               value={editProjects}
               onChange={(e) => setEditProjects(e.target.value)}
-              className="w-full rounded-md border border-light-800 bg-dark-300 px-3 py-2 text-sm text-white outline-none focus:border-primary-200"
+              className="w-full rounded-md border border-light-800 bg-dark-300 px-3 py-2 text-sm text-white focus:border-primary-200"
             />
           </div>
 
@@ -349,7 +452,7 @@ export default function CandidateProfileCard({
               onClick={() => setIsEditing(false)}
               disabled={isSavingEdit}
             >
-              <X className="size-3.5" />
+              <X className="size-3.5" aria-hidden="true" />
               Cancel
             </Button>
             <Button
@@ -360,9 +463,9 @@ export default function CandidateProfileCard({
               disabled={isSavingEdit}
             >
               {isSavingEdit ? (
-                <Loader2 className="size-3.5 animate-spin" />
+                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
               ) : (
-                <Check className="size-3.5" />
+                <Check className="size-3.5" aria-hidden="true" />
               )}
               Save Changes
             </Button>
@@ -386,7 +489,10 @@ export default function CandidateProfileCard({
 
           {profile.skills.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
-              {(showAllSkills ? profile.skills : profile.skills.slice(0, 14)).map((skill) => (
+              {(showAllSkills
+                ? profile.skills
+                : profile.skills.slice(0, 14)
+              ).map((skill) => (
                 <span
                   key={skill}
                   className="rounded-md bg-dark-200 px-2 py-0.5 text-xs text-light-100 border border-light-800/60"
@@ -410,7 +516,9 @@ export default function CandidateProfileCard({
 
           {profile.experienceSummary.length > 0 && (
             <div>
-              <p className="text-xs font-medium text-light-400 mb-1">Experience</p>
+              <p className="text-xs font-medium text-light-400 mb-1">
+                Experience
+              </p>
               <ul className="space-y-1 text-xs text-light-100">
                 {profile.experienceSummary.map((item, idx) => (
                   <li key={idx} className="leading-relaxed">
@@ -423,7 +531,9 @@ export default function CandidateProfileCard({
 
           {profile.projectsSummary.length > 0 && (
             <div>
-              <p className="text-xs font-medium text-light-400 mb-1">Projects</p>
+              <p className="text-xs font-medium text-light-400 mb-1">
+                Projects
+              </p>
               <ul className="space-y-1 text-xs text-light-100">
                 {profile.projectsSummary.map((item, idx) => (
                   <li key={idx} className="leading-relaxed">
@@ -444,9 +554,9 @@ export default function CandidateProfileCard({
               className="border-light-800 bg-dark-200 text-xs text-light-100"
             >
               {isUploading ? (
-                <Loader2 className="size-3.5 animate-spin" />
+                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
               ) : (
-                <Upload className="size-3.5" />
+                <Upload className="size-3.5" aria-hidden="true" />
               )}
               Replace Resume (PDF/DOCX)
             </Button>
@@ -471,11 +581,13 @@ export default function CandidateProfileCard({
             className="border-light-800 bg-dark-300 text-light-100 hover:bg-dark-300/80"
           >
             {isUploading ? (
-              <Loader2 className="size-4 animate-spin" />
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
             ) : (
-              <Upload className="size-4 text-primary-200" />
+              <Upload className="size-4 text-primary-200" aria-hidden="true" />
             )}
-            {isUploading ? "Extracting Resume..." : "Upload PDF or DOCX (Max 2 MB)"}
+            {isUploading
+              ? "Extracting Resume..."
+              : "Upload PDF or DOCX (Max 2 MB)"}
           </Button>
           <Button
             type="button"
@@ -492,6 +604,7 @@ export default function CandidateProfileCard({
       <input
         ref={fileInputRef}
         type="file"
+        aria-label="Upload resume PDF or DOCX"
         accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         onChange={handleFileSelected}
         className="hidden"
@@ -499,7 +612,10 @@ export default function CandidateProfileCard({
 
       {showPasteInput && (
         <div className="space-y-2 pt-2 border-t border-light-800/70">
-          <Label htmlFor="resume-paste-input" className="text-xs text-light-100">
+          <Label
+            htmlFor="resume-paste-input"
+            className="text-xs text-light-100"
+          >
             Paste Resume Text (up to 6,000 characters)
           </Label>
           <textarea
@@ -508,7 +624,7 @@ export default function CandidateProfileCard({
             value={pastedText}
             onChange={(e) => setPastedText(e.target.value)}
             placeholder="Paste your resume summary, experience, and projects here..."
-            className="w-full rounded-lg border border-light-800 bg-dark-300 px-3 py-2 text-sm text-white placeholder:text-light-400 outline-none focus:border-primary-200"
+            className="w-full rounded-lg border border-light-800 bg-dark-300 px-3 py-2 text-sm text-white placeholder:text-light-400 focus:border-primary-200"
           />
           <div className="flex items-center justify-between">
             <span className="text-xs text-light-400">
@@ -522,7 +638,7 @@ export default function CandidateProfileCard({
               disabled={isUploading}
             >
               {isUploading ? (
-                <Loader2 className="size-3.5 animate-spin" />
+                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
               ) : (
                 "Save Resume Text"
               )}

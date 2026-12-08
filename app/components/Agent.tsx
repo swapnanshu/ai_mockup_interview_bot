@@ -2,12 +2,19 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ConnectionState, Room, RoomEvent, Track } from "livekit-client";
-import { MicOff } from "lucide-react";
+import { AlertTriangle, MicOff } from "lucide-react";
+
 import { cn } from "@/lib/utils";
 import { DURATION_PRESETS } from "@/constants/tracks";
 import type { DurationPreset } from "@/lib/schemas/interview";
+import { ApiFetchError, apiFetch } from "@/lib/http/apiFetch";
+import {
+  type FriendlyError,
+  toFriendlyError,
+} from "@/lib/errors/userFriendlyError";
 import { CallControlsBar } from "@/app/components/CallControlsBar";
 import {
   CallProgressHeader,
@@ -39,6 +46,7 @@ export interface AgentProps {
   durationPreset?: DurationPreset;
   moduleCount?: number;
   firstModuleTitle?: string;
+  moduleTitles?: string[];
 }
 
 interface ModuleProgressPayload {
@@ -89,6 +97,7 @@ const Agent = ({
   durationPreset = "quick_drill",
   moduleCount = 3,
   firstModuleTitle = "Opening Topic",
+  moduleTitles = [],
 }: AgentProps) => {
   const router = useRouter();
   const roomRef = useRef<Room | null>(null);
@@ -107,11 +116,11 @@ const Agent = ({
   const [isMuted, setIsMuted] = useState(false);
   const [thinkingPauseActive, setThinkingPauseActive] = useState(false);
   const [thinkingPauseRemainingSec, setThinkingPauseRemainingSec] = useState(
-    DEFAULT_THINKING_PAUSE_MAX_SEC,
+    DEFAULT_THINKING_PAUSE_MAX_SEC
   );
   const [captionsExpanded, setCaptionsExpanded] = useState(false);
   const [captions, setCaptions] = useState<CaptionEntry[]>([]);
-  const [errorMsg, setErrorMsg] = useState("");
+  const [friendlyError, setFriendlyError] = useState<FriendlyError | null>(null);
 
   // Module progress & timer state synced from worker over "interview.state"
   const [moduleIndex, setModuleIndex] = useState(0);
@@ -119,7 +128,7 @@ const Agent = ({
   const [moduleTitle, setModuleTitle] = useState(firstModuleTitle);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [targetDurationSec, setTargetDurationSec] = useState(
-    presetBudget.targetDurationSec,
+    presetBudget.targetDurationSec
   );
   const [softWrapUp, setSoftWrapUp] = useState(false);
 
@@ -133,27 +142,6 @@ const Agent = ({
       : `/interview/${interviewId}/feedback`;
     router.push(targetUrl);
   }, [interviewId, router]);
-
-  // Pre-acquire microphone permission on mount to remove startup delay
-  useEffect(() => {
-    if (
-      typeof navigator === "undefined" ||
-      !navigator.mediaDevices?.getUserMedia
-    ) {
-      return;
-    }
-
-    navigator.mediaDevices
-      .getUserMedia({ audio: true, video: false })
-      .then((stream) => {
-        stream.getTracks().forEach((t) => t.stop());
-      })
-      .catch(() => {
-        console.warn(
-          "[Agent] Mic pre-acquisition denied — will retry when starting call.",
-        );
-      });
-  }, []);
 
   // Local 1s countdown ticker while active (reconciled every 10s by worker timer_sync)
   useEffect(() => {
@@ -186,7 +174,7 @@ const Agent = ({
   // Start a new immutable Attempt and connect to LiveKit
   const handleCall = useCallback(async () => {
     setCallStatus(CallStatus.CONNECTING);
-    setErrorMsg("");
+    setFriendlyError(null);
     setCaptions([]);
     setIsMuted(false);
     setThinkingPauseActive(false);
@@ -205,45 +193,30 @@ const Agent = ({
 
     try {
       // 1. Create a fresh immutable Attempt (ADR 0005 / ADR 0007)
-      const attemptResp = await fetch("/api/attempts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ interviewId }),
-      });
-
-      if (!attemptResp.ok) {
-        const err = await attemptResp
-          .json()
-          .catch(() => ({ error: "Failed to initialize interview attempt" }));
-        throw new Error(err.error ?? `HTTP ${attemptResp.status}`);
-      }
-
-      const { attemptId } = (await attemptResp.json()) as {
-        attemptId: string;
-      };
+      const { attemptId } = await apiFetch<{ attemptId: string }>(
+        "/api/attempts",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ interviewId }),
+          context: "voice",
+        }
+      );
       attemptIdRef.current = attemptId;
 
       // 2. Request LiveKit token with lightweight ID-only metadata (canPublishData: true)
-      const resp = await fetch("/api/livekit/token", {
+      const { token, serverUrl } = await apiFetch<{
+        token: string;
+        serverUrl: string;
+      }>("/api/livekit/token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           interviewId,
           attemptId,
         }),
+        context: "voice",
       });
-
-      if (!resp.ok) {
-        const err = await resp
-          .json()
-          .catch(() => ({ error: "Token request failed" }));
-        throw new Error(err.error ?? `HTTP ${resp.status}`);
-      }
-
-      const { token, serverUrl } = (await resp.json()) as {
-        token: string;
-        serverUrl: string;
-      };
 
       // 3. Build audio-only low-latency LiveKit Room
       const room = new Room({
@@ -335,7 +308,7 @@ const Agent = ({
           } catch (err) {
             console.warn("[Agent] Caption stream read interrupted:", err);
           }
-        },
+        }
       );
 
       // 5. Room lifecycle & audio events
@@ -378,7 +351,7 @@ const Agent = ({
         if (topic !== STATE_TOPIC) return;
         try {
           const parsed = JSON.parse(
-            textDecoder.decode(payload),
+            textDecoder.decode(payload)
           ) as InterviewStateEvent;
 
           if (parsed.type === "module_progress") {
@@ -396,7 +369,7 @@ const Agent = ({
             setThinkingPauseActive(Boolean(ev.active));
             if (ev.active) {
               setThinkingPauseRemainingSec(
-                ev.maxDurationSec ?? DEFAULT_THINKING_PAUSE_MAX_SEC,
+                ev.maxDurationSec ?? DEFAULT_THINKING_PAUSE_MAX_SEC
               );
             }
           } else if (parsed.type === "agent_state") {
@@ -418,10 +391,17 @@ const Agent = ({
       await room.connect(serverUrl, token);
       await room.localParticipant.setMicrophoneEnabled(true);
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : "An unexpected error occurred.";
       console.error("[Agent] Call error:", err);
-      setErrorMsg(msg);
+
+      if (err instanceof ApiFetchError && err.status === 401) {
+        return;
+      }
+
+      const mapped =
+        err instanceof ApiFetchError
+          ? err.friendly
+          : toFriendlyError(err, "voice");
+      setFriendlyError(mapped);
       setCallStatus(CallStatus.ERROR);
       if (roomRef.current) {
         void roomRef.current.disconnect();
@@ -464,7 +444,7 @@ const Agent = ({
         JSON.stringify({
           type: "thinking_pause",
           active: nextActive,
-        }),
+        })
       );
       await room.localParticipant.publishData(bytes, {
         reliable: true,
@@ -523,19 +503,26 @@ const Agent = ({
   // ── Finishing transition (immediate redirect in flight) ──
   if (callStatus === CallStatus.FINISHING) {
     return (
-      <div className="flex flex-col items-center justify-center gap-6 min-h-[360px] animate-fadeIn">
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex flex-col items-center justify-center gap-6 min-h-[320px] animate-fadeIn"
+      >
         <div className="relative size-20 blue-gradient rounded-full flex items-center justify-center">
           <Image
             src="/ai-avatar.png"
-            alt="AI Interviewer"
+            alt=""
             width={48}
             height={42}
             className="object-cover"
+            aria-hidden="true"
           />
           <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary-200 opacity-20" />
         </div>
         <div className="text-center space-y-1.5">
-          <h3>Opening Your Feedback Report…</h3>
+          <h2 className="text-xl font-semibold text-white">
+            Opening Your Feedback Report…
+          </h2>
           <p className="text-light-400 text-sm max-w-sm">
             Saving your interview session and loading live scoring progress.
           </p>
@@ -544,40 +531,69 @@ const Agent = ({
     );
   }
 
-  // ── Error state ──
+  // ── Structured Recovery Error State ──
   if (callStatus === CallStatus.ERROR) {
+    const err = friendlyError ?? toFriendlyError(500, "voice");
     return (
-      <div className="flex flex-col items-center justify-center gap-6 min-h-[300px] animate-fadeIn">
-        <div className="size-20 rounded-full bg-destructive-100/10 border border-destructive-100/30 flex items-center justify-center">
-          <span className="text-3xl">⚠️</span>
-        </div>
-        <div className="text-center">
-          <h3 className="text-destructive-100 mb-2">Connection Failed</h3>
-          <p className="text-light-400 text-sm max-w-sm leading-relaxed">
-            {errorMsg}
-          </p>
-        </div>
-        <button
-          type="button"
-          className="btn-primary"
-          onClick={() => {
-            setCallStatus(CallStatus.INACTIVE);
-            setErrorMsg("");
-          }}
+      <div
+        role="alert"
+        className="w-full max-w-lg mx-auto rounded-2xl border border-destructive-100/30 dark-gradient p-6 sm:p-8 flex flex-col items-center text-center gap-5 animate-fadeIn"
+      >
+        <div
+          className="size-16 rounded-2xl bg-destructive-100/15 border border-destructive-100/30 flex items-center justify-center text-destructive-100"
+          aria-hidden="true"
         >
-          Try Again
-        </button>
+          <AlertTriangle className="size-7" />
+        </div>
+        <div className="space-y-2">
+          <h2 className="text-xl font-semibold text-white">{err.title}</h2>
+          <p className="text-light-400 text-sm leading-relaxed">{err.message}</p>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          {err.referenceCode === "ERR_UNAUTHORIZED" ? (
+            <Link
+              href={`/sign-in?reason=session_expired&next=${encodeURIComponent(
+                `/interview/${interviewId}`
+              )}`}
+              className="btn-primary inline-flex items-center justify-center"
+            >
+              Sign In Again
+            </Link>
+          ) : (
+            <button
+              type="button"
+              className="btn-primary min-h-11"
+              onClick={() => {
+                setCallStatus(CallStatus.INACTIVE);
+                setFriendlyError(null);
+              }}
+            >
+              {err.actionLabel || "Try Again"}
+            </button>
+          )}
+          <Link
+            href="/"
+            className="btn-secondary min-h-11 border border-light-800 inline-flex items-center justify-center"
+          >
+            Back to Dashboard
+          </Link>
+        </div>
+        {err.referenceCode && (
+          <p className="text-xs text-light-600 font-mono">
+            Reference: {err.referenceCode}
+          </p>
+        )}
       </div>
     );
   }
 
   // ── Main Interview Call View ──
   return (
-    <div className="flex flex-col gap-6 w-full">
+    <div className="flex flex-col gap-4 sm:gap-5 w-full">
       {/* Hidden audio element for LiveKit agent playback */}
       <audio ref={audioRef} autoPlay />
 
-      {/* Progress & Timer Header */}
+      {/* Progress & Timer Header (always mounted in compact strip to prevent layout shift) */}
       <CallProgressHeader
         moduleIndex={moduleIndex}
         totalModules={totalModules}
@@ -588,43 +604,51 @@ const Agent = ({
         durationLabel={presetBudget.label}
       />
 
-      {/* Avatar cards */}
-      <div className="call-view">
+      {/* Avatar cards — hero stage immediately above the fold */}
+      <div className="call-view !items-stretch gap-3 sm:gap-5">
         {/* AI Interviewer card */}
-        <div className="card-interviewer">
-          <div className="avatar">
+        <div className="card-interviewer !h-auto !p-3.5 sm:!p-5 min-h-[144px] sm:min-h-[210px] lg:min-h-[225px]">
+          <div className="avatar !size-[68px] sm:!size-[96px]">
             <Image
               src="/ai-avatar.png"
               alt="AI Interviewer"
-              width={65}
-              height={54}
-              className="object-cover"
+              width={44}
+              height={38}
+              className="object-cover sm:w-[52px] sm:h-[44px]"
             />
             {isSpeaking && <span className="animate-speak" />}
           </div>
-          <h3>AI Interviewer</h3>
-          <p className="text-xs text-light-400 capitalize">
+          <h2 className="text-base sm:text-lg font-semibold text-primary-100 mt-1.5 sm:mt-2 text-center">
+            AI Interviewer
+          </h2>
+          <p className="text-xs text-light-400 capitalize text-center">
             {level} {role} • {interviewType}
           </p>
         </div>
 
-        {/* Candidate card */}
-        <div className="card-border">
-          <div className="card-content relative">
+        {/* Desktop/Tablet Candidate card (md+) */}
+        <div className="card-border !h-auto min-h-[210px] lg:min-h-[225px] md:flex md:flex-col">
+          <div className="card-content !p-4 sm:!p-5 relative flex-1 w-full">
             <Image
               alt={userName || "Candidate"}
               src="/user-avatar.png"
-              width={540}
-              height={540}
-              className="rounded-full object-cover size-[120px]"
+              width={96}
+              height={96}
+              className="rounded-full object-cover size-[96px] ring-2 ring-primary-200/20"
             />
-            <h3>{userName || "Candidate"}</h3>
+            <h2 className="text-base sm:text-lg font-semibold text-primary-100 mt-2 text-center">
+              {userName || "Candidate"}
+            </h2>
+            <p className="text-xs text-light-400 text-center">Candidate</p>
 
             {callStatus === CallStatus.ACTIVE && (
-              <div className="flex items-center gap-2 mt-1">
+              <div
+                aria-live="polite"
+                className="flex flex-wrap items-center justify-center gap-2 mt-1"
+              >
                 {isMuted && (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-destructive-100/15 text-destructive-100 border border-destructive-100/30">
-                    <MicOff className="size-3" />
+                    <MicOff className="size-3" aria-hidden="true" />
                     Muted
                   </span>
                 )}
@@ -639,9 +663,58 @@ const Agent = ({
         </div>
       </div>
 
+      {/* Compact Mobile Candidate Status Bar (< md) so Muted / Thinking Pause never vanish */}
+      <div
+        aria-live="polite"
+        className="md:hidden flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-light-800 bg-dark-200/70 px-4 py-2.5"
+        data-testid="mobile-candidate-bar"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Image
+            alt={userName || "Candidate"}
+            src="/user-avatar.png"
+            width={32}
+            height={32}
+            className="rounded-full object-cover size-8 shrink-0"
+          />
+          <span className="text-sm font-medium text-white truncate">
+            {userName || "Candidate"}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {callStatus === CallStatus.ACTIVE ? (
+            <>
+              {isMuted && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-destructive-100/15 text-destructive-100 border border-destructive-100/30">
+                  <MicOff className="size-3" aria-hidden="true" />
+                  Muted
+                </span>
+              )}
+              {thinkingPauseActive && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-300 border border-amber-400/30">
+                  Holding floor ({thinkingPauseRemainingSec}s)
+                </span>
+              )}
+              {!isMuted && !thinkingPauseActive && (
+                <span className="text-xs text-emerald-300 font-medium">
+                  Mic Live
+                </span>
+              )}
+            </>
+          ) : (
+            <span className="text-xs text-light-400">Candidate</span>
+          )}
+        </div>
+      </div>
+
       {/* Collapsible Live Captions (subtle single-line by default, ADR 0010) */}
       {callStatus === CallStatus.ACTIVE && (
-        <div className="w-full" data-testid="live-captions-container">
+        <div
+          className="w-full"
+          aria-live="polite"
+          data-testid="live-captions-container"
+        >
           {captionsExpanded ? (
             <div className="rounded-2xl border border-white/10 dark-gradient p-4 max-h-52 overflow-y-auto flex flex-col gap-2.5">
               {captions.length === 0 ? (
@@ -655,7 +728,7 @@ const Agent = ({
                     key={entry.id}
                     className={cn(
                       "flex flex-col gap-0.5 text-sm leading-relaxed",
-                      entry.role === "user" ? "items-end" : "items-start",
+                      entry.role === "user" ? "items-end" : "items-start"
                     )}
                   >
                     <span className="text-[11px] font-semibold uppercase tracking-wide text-light-400">
@@ -666,7 +739,7 @@ const Agent = ({
                         "rounded-xl px-3 py-2 max-w-[85%]",
                         entry.role === "user"
                           ? "bg-primary-200/15 text-primary-100"
-                          : "bg-dark-200 text-white",
+                          : "bg-dark-200 text-white"
                       )}
                     >
                       {entry.content}
@@ -696,19 +769,19 @@ const Agent = ({
         </div>
       )}
 
-      {/* Call Start Button OR Active In-Call Controls */}
+      {/* Primary CTA (Start Interview) OR Active In-Call Controls */}
       {callStatus !== CallStatus.ACTIVE ? (
-        <div className="w-full flex flex-col items-center gap-3 mt-1">
+        <div className="w-full flex flex-col items-center gap-2.5 pt-2 sm:pt-3">
           <button
             type="button"
-            className="relative btn-call"
+            className="relative btn-call min-h-11 px-8"
             onClick={handleCall}
             disabled={callStatus === CallStatus.CONNECTING}
           >
             <span
               className={cn(
                 "absolute animate-ping rounded-full opacity-75",
-                callStatus !== CallStatus.CONNECTING && "hidden",
+                callStatus !== CallStatus.CONNECTING && "hidden"
               )}
             />
             <span className="relative">

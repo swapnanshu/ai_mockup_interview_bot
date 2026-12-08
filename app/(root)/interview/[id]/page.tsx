@@ -1,13 +1,14 @@
 import React from "react";
-import Image from "next/image";
+import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { ArrowLeft } from "lucide-react";
+
 import Agent from "@/app/components/Agent";
+import { InterviewBadge } from "@/app/components/InterviewBadge";
 import { TechStackIcons } from "@/app/components/TechStackIcons";
-import { DURATION_PRESETS } from "@/constants/tracks";
 import { getCurrentUser } from "@/lib/actions/auth.actions";
 import { getInterviewById } from "@/lib/actions/general.actions";
 import type { DurationPreset } from "@/lib/schemas/interview";
-import { getRandomInterviewCover } from "@/lib/utils";
 
 const InterviewSessionPage = async ({ params }: RouteParams) => {
   const { id } = await params;
@@ -20,42 +21,39 @@ const InterviewSessionPage = async ({ params }: RouteParams) => {
 
   const durationPreset: DurationPreset =
     interview.durationPreset === "full_mock" ? "full_mock" : "quick_drill";
-  const durationLabel = DURATION_PRESETS[durationPreset].label;
   const interviewType = interview.interviewType ?? interview.type ?? "mixed";
+  const moduleTitles =
+    interview.plan?.modules?.map((m) => m.title).filter(Boolean) ?? [];
   const moduleCount =
-    interview.plan?.modules?.length ?? interview.questions?.length ?? 3;
-  const firstModuleTitle =
-    interview.plan?.modules?.[0]?.title ?? "Opening Topic";
+    moduleTitles.length || interview.questions?.length || 3;
+  const firstModuleTitle = moduleTitles[0] ?? "Opening Topic";
 
   return (
-    <>
-      <div className="flex flex-row gap-4 justify-between items-center flex-wrap">
-        <div className="flex flex-row gap-4 items-center max-sm:flex-col">
-          <div className="flex flex-row gap-4 items-center">
-            <Image
-              src={interview.coverImage || getRandomInterviewCover()}
-              alt="cover-image"
-              width={40}
-              height={40}
-              className="rounded-full object-cover size-[40px]"
-            />
-            <h3 className="capitalize">{interview.role} Interview</h3>
-          </div>
-
-          <TechStackIcons techStack={interview.techstack} />
+    <div className="-mt-2 flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-light-800/80">
+        <div className="flex flex-wrap items-center gap-3">
+          <Link
+            href="/"
+            aria-label="Back to Dashboard"
+            title="Back to Dashboard"
+            className="inline-flex items-center justify-center size-9 rounded-full border border-light-800 bg-dark-200/80 text-light-400 hover:text-primary-200 hover:border-primary-200/40 transition-colors shrink-0"
+          >
+            <ArrowLeft className="size-4" aria-hidden="true" />
+          </Link>
+          <InterviewBadge
+            setupMode={interview.setupMode}
+            trackId={interview.trackId}
+            role={interview.role}
+            techstack={interview.techstack}
+            interviewType={interviewType}
+            size="sm"
+          />
+          <h1 className="text-xl sm:text-2xl font-semibold text-white capitalize tracking-tight">
+            {interview.role} Interview
+          </h1>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="bg-dark-200 px-3.5 py-1.5 rounded-lg text-sm capitalize text-light-100">
-            {interview.level}
-          </span>
-          <span className="bg-dark-200 px-3.5 py-1.5 rounded-lg text-sm capitalize text-primary-200">
-            {interviewType}
-          </span>
-          <span className="bg-primary-200/15 border border-primary-200/30 px-3.5 py-1.5 rounded-lg text-sm font-medium text-primary-100">
-            {durationLabel}
-          </span>
-        </div>
+        <TechStackIcons techStack={interview.techstack || []} />
       </div>
 
       <Agent
@@ -68,8 +66,9 @@ const InterviewSessionPage = async ({ params }: RouteParams) => {
         durationPreset={durationPreset}
         moduleCount={moduleCount}
         firstModuleTitle={firstModuleTitle}
+        moduleTitles={moduleTitles}
       />
-    </>
+    </div>
   );
 };
 

@@ -86,31 +86,34 @@ export function CallProgressHeader({
   const renderStatusIcon = () => {
     switch (status) {
       case "speaking":
-        return <Volume2 className="size-3.5 shrink-0" />;
+        return <Volume2 className="size-3.5 shrink-0" aria-hidden="true" />;
       case "thinking_pause":
-        return <PauseCircle className="size-3.5 shrink-0" />;
+        return <PauseCircle className="size-3.5 shrink-0" aria-hidden="true" />;
       case "connecting":
       case "reconnecting":
-        return <Wifi className="size-3.5 shrink-0" />;
+        return <Wifi className="size-3.5 shrink-0" aria-hidden="true" />;
       default:
-        return <Radio className="size-3.5 shrink-0" />;
+        return <Radio className="size-3.5 shrink-0" aria-hidden="true" />;
     }
   };
 
   return (
     <div
-      className="w-full rounded-2xl border border-white/10 dark-gradient px-5 py-3.5 flex flex-wrap items-center justify-between gap-4"
+      className="w-full rounded-2xl border border-white/10 dark-gradient px-3.5 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 sm:gap-3"
       data-testid="call-progress-header"
     >
       {/* Module progress */}
-      <div className="flex items-center gap-3 min-w-0 flex-1">
-        <div className="size-9 rounded-xl bg-primary-200/10 border border-primary-200/20 flex items-center justify-center shrink-0">
-          <Layers className="size-4 text-primary-200" />
+      <div className="flex items-center gap-2.5 min-w-[200px] flex-1">
+        <div
+          className="size-8 rounded-xl bg-primary-200/10 border border-primary-200/20 flex items-center justify-center shrink-0"
+          aria-hidden="true"
+        >
+          <Layers className="size-3.5 text-primary-200" />
         </div>
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-semibold uppercase tracking-wider text-primary-200">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-primary-200">
               Module {displayIndex} of {safeTotal}
             </span>
             {durationLabel && (
@@ -118,11 +121,18 @@ export function CallProgressHeader({
                 {durationLabel}
               </span>
             )}
+            <span className="text-xs sm:text-sm font-medium text-white truncate">
+              · {moduleTitle || "Preparing interview plan"}
+            </span>
           </div>
-          <p className="text-sm font-medium text-white truncate">
-            {moduleTitle || "Preparing interview plan"}
-          </p>
-          <div className="mt-1.5 h-1 w-full max-w-xs rounded-full bg-dark-200 overflow-hidden">
+          <div
+            role="progressbar"
+            aria-valuenow={displayIndex}
+            aria-valuemin={1}
+            aria-valuemax={safeTotal}
+            aria-label={`Interview module progress: module ${displayIndex} of ${safeTotal}`}
+            className="mt-1 h-1 w-full max-w-xs rounded-full bg-dark-200 overflow-hidden"
+          >
             <div
               className="h-full rounded-full bg-primary-200 transition-all duration-500"
               style={{ width: `${progressPct}%` }}
@@ -132,13 +142,13 @@ export function CallProgressHeader({
       </div>
 
       {/* Right side: countdown timer + connection/agent-state pill */}
-      <div className="flex items-center gap-3 shrink-0">
+      <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
         <div
           className={cn(
             "flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-mono font-semibold border transition-colors",
             softWrapUp
               ? "bg-amber-500/10 text-amber-300 border-amber-400/30"
-              : "bg-dark-200 text-light-100 border-white/10",
+              : "bg-dark-200 text-light-100 border-white/10"
           )}
           title={
             softWrapUp
@@ -147,7 +157,7 @@ export function CallProgressHeader({
           }
           data-testid="call-timer"
         >
-          <Clock className="size-3.5 shrink-0" />
+          <Clock className="size-3.5 shrink-0" aria-hidden="true" />
           <span>{formatCountdown(remainingSec)}</span>
           {softWrapUp && (
             <span className="font-sans text-[11px] font-medium ml-1">
@@ -157,13 +167,18 @@ export function CallProgressHeader({
         </div>
 
         <div
+          role="status"
+          aria-live="polite"
           className={cn(
             "flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border transition-all duration-300",
-            statusInfo.badgeClass,
+            statusInfo.badgeClass
           )}
           data-testid="call-status-pill"
         >
-          <span className={cn("size-1.5 rounded-full", statusInfo.dotClass)} />
+          <span
+            className={cn("size-1.5 rounded-full", statusInfo.dotClass)}
+            aria-hidden="true"
+          />
           {renderStatusIcon()}
           <span>{statusInfo.label}</span>
         </div>
