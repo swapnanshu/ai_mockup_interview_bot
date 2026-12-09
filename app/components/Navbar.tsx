@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -58,6 +58,23 @@ export function Navbar({ user }: NavbarProps) {
     },
   ];
 
+  // Close mobile overlay drawer on route change
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
+
+  // Close mobile overlay drawer on Escape
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMobileOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileOpen]);
+
   async function handleSignOut() {
     if (signingOut) return;
     setSigningOut(true);
@@ -76,7 +93,7 @@ export function Navbar({ user }: NavbarProps) {
   }
 
   return (
-    <header className="sticky top-0 z-40 -mx-4 sm:-mx-6 md:-mx-10 lg:-mx-12 px-4 sm:px-6 md:px-10 lg:px-12 py-3 bg-[#08090D]/85 backdrop-blur-md border-b border-light-800/80 no-print">
+    <header className="sticky top-0 z-40 relative -mx-4 sm:-mx-6 md:-mx-10 lg:-mx-12 px-4 sm:px-6 md:px-10 lg:px-12 py-3 bg-[#08090D]/90 backdrop-blur-md border-b border-light-800/80 no-print">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-4 focus:z-50 focus:rounded-full focus:bg-primary-200 focus:px-4 focus:py-2 focus:text-sm focus:font-bold focus:text-dark-100"
@@ -190,83 +207,93 @@ export function Navbar({ user }: NavbarProps) {
         </button>
       </div>
 
-      {/* Mobile Drawer */}
+      {/* Mobile Floating Overlay Drawer (zero layout shift on underlying page) */}
       {mobileOpen && (
-        <div
-          id="mobile-nav-menu"
-          className="md:hidden mt-3 pt-3 border-t border-light-800 flex flex-col gap-2"
-        >
-          <nav aria-label="Mobile" className="flex flex-col gap-1.5">
-            {navLinks.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={() => setMobileOpen(false)}
-                aria-current={item.active ? "page" : undefined}
-                className={cn(
-                  "flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors",
-                  item.active
-                    ? "bg-primary-200/15 text-primary-100 border border-primary-200/30"
-                    : "text-light-400 hover:text-light-100 hover:bg-dark-200/70"
-                )}
-              >
-                {item.href === "/interview" && (
-                  <PlusCircle className="size-4" aria-hidden="true" />
-                )}
-                {item.label}
-              </Link>
-            ))}
-          </nav>
-
-          <Link
-            href="/interview"
+        <>
+          <div
+            aria-hidden="true"
             onClick={() => setMobileOpen(false)}
-            className={cn(
-              "flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-sm font-medium",
-              hasProfile
-                ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-300"
-                : "border-light-800 bg-dark-200/80 text-light-400"
-            )}
+            className="md:hidden fixed inset-x-0 bottom-0 top-[65px] z-40 bg-black/55 backdrop-blur-[2px]"
+          />
+
+          <div
+            id="mobile-nav-menu"
+            className="md:hidden absolute inset-x-0 top-full z-50 border-b border-white/10 bg-[#0D0F18]/98 backdrop-blur-xl px-4 sm:px-6 py-4 shadow-2xl flex flex-col gap-2.5 animate-fadeIn"
           >
-            {hasProfile ? (
-              <CheckCircle2 className="size-4" aria-hidden="true" />
-            ) : (
-              <FileText className="size-4" aria-hidden="true" />
-            )}
-            <span>
-              {hasProfile
-                ? "Candidate Profile Ready"
-                : "Add Resume for Tailored Prep"}
-            </span>
-          </Link>
+            <nav aria-label="Mobile" className="flex flex-col gap-1.5">
+              {navLinks.map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setMobileOpen(false)}
+                  aria-current={item.active ? "page" : undefined}
+                  className={cn(
+                    "flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors",
+                    item.active
+                      ? "bg-primary-200/15 text-primary-100 border border-primary-200/30"
+                      : "text-light-400 hover:text-light-100 hover:bg-dark-200/70"
+                  )}
+                >
+                  {item.href === "/interview" && (
+                    <PlusCircle className="size-4" aria-hidden="true" />
+                  )}
+                  {item.label}
+                </Link>
+              ))}
+            </nav>
 
-          <div className="flex items-center justify-between gap-3 pt-2 mt-1 border-t border-light-800">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div
-                className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary-200/15 border border-primary-200/30 text-xs font-bold text-primary-100"
-                aria-hidden="true"
-              >
-                {initials}
-              </div>
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-white truncate">
-                  {user.name || "Candidate"}
-                </p>
-                <p className="text-xs text-light-400 truncate">{user.email}</p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleSignOut}
-              disabled={signingOut}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-light-800 bg-dark-200 px-3.5 py-2 text-xs font-semibold text-light-100 hover:text-white disabled:opacity-50 cursor-pointer"
+            <Link
+              href="/interview"
+              onClick={() => setMobileOpen(false)}
+              className={cn(
+                "flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-sm font-medium",
+                hasProfile
+                  ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-300"
+                  : "border-light-800 bg-dark-200/80 text-light-400"
+              )}
             >
-              <LogOut className="size-3.5" aria-hidden="true" />
-              <span>{signingOut ? "Signing out..." : "Sign Out"}</span>
-            </button>
+              {hasProfile ? (
+                <CheckCircle2 className="size-4" aria-hidden="true" />
+              ) : (
+                <FileText className="size-4" aria-hidden="true" />
+              )}
+              <span>
+                {hasProfile
+                  ? "Candidate Profile Ready"
+                  : "Add Resume for Tailored Prep"}
+              </span>
+            </Link>
+
+            <div className="flex items-center justify-between gap-3 pt-2.5 mt-1 border-t border-light-800">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary-200/15 border border-primary-200/30 text-xs font-bold text-primary-100"
+                  aria-hidden="true"
+                >
+                  {initials}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-white truncate">
+                    {user.name || "Candidate"}
+                  </p>
+                  <p className="text-xs text-light-400 truncate">
+                    {user.email}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleSignOut}
+                disabled={signingOut}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-light-800 bg-dark-200 px-3.5 py-2 text-xs font-semibold text-light-100 hover:text-white disabled:opacity-50 cursor-pointer"
+              >
+                <LogOut className="size-3.5" aria-hidden="true" />
+                <span>{signingOut ? "Signing out..." : "Sign Out"}</span>
+              </button>
+            </div>
           </div>
-        </div>
+        </>
       )}
     </header>
   );
