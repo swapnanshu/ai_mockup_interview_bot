@@ -12,6 +12,18 @@ interface AttemptHistoryBarProps {
   selectedAttemptId: string;
 }
 
+const STALE_PENDING_THRESHOLD_MS = 90_000;
+
+function isStalePending(attempt: AttemptDoc): boolean {
+  if (attempt.status !== "in_progress" && attempt.status !== "scoring") {
+    return false;
+  }
+  const refIso = attempt.endedAt || attempt.startedAt;
+  if (!refIso) return false;
+  const elapsedMs = Date.now() - new Date(refIso).getTime();
+  return Number.isFinite(elapsedMs) && elapsedMs > STALE_PENDING_THRESHOLD_MS;
+}
+
 export default function AttemptHistoryBar({
   interviewId,
   attempts,
@@ -49,14 +61,18 @@ export default function AttemptHistoryBar({
             }
           }
 
+          const stale = isStalePending(attempt);
           const statusLabel =
             attempt.status === "ready" && score !== null
               ? `${score}/100`
-              : attempt.status === "incomplete"
+              : attempt.status === "incomplete" ||
+                  (attempt.status === "in_progress" && stale)
                 ? "Incomplete"
                 : attempt.status === "failed"
                   ? "Failed"
-                  : "Scoring...";
+                  : attempt.status === "scoring" && stale
+                    ? "Timed Out"
+                    : "Scoring...";
 
           return (
             <Link
@@ -79,7 +95,9 @@ export default function AttemptHistoryBar({
                     ? "text-primary-200 font-semibold"
                     : attempt.status === "failed"
                       ? "text-destructive-100"
-                      : "text-light-400"
+                      : stale || attempt.status === "incomplete"
+                        ? "text-amber-300"
+                        : "text-light-400"
                 }
               >
                 {statusLabel}
