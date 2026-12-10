@@ -64,7 +64,7 @@ export default function RootLayout({
           {children}
           <InstallPromptBanner />
           <IosInstallModal />
-          <Toaster theme="dark" richColors closeButton position="top-right" />
+          <Toaster theme="dark" richColors closeButton position="bottom-center" />
         </PwaProvider>
       </body>
     </html>
