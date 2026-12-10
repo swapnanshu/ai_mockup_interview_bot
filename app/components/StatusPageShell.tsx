@@ -29,8 +29,8 @@ interface StatusPageShellProps {
 function renderAction(action: StatusAction, variant: "primary" | "secondary") {
   const className =
     variant === "primary"
-      ? "btn-primary w-full sm:w-fit"
-      : "btn-secondary w-full sm:w-fit border border-light-800";
+      ? "btn-primary w-full sm:w-fit sm:min-w-[164px]"
+      : "btn-secondary w-full sm:w-fit sm:min-w-[164px] border border-light-800";
 
   if (action.href) {
     return (
@@ -74,8 +74,8 @@ export function StatusPageShell({
   return (
     <section
       aria-label={title}
-      className={`flex items-center justify-center w-full px-4 py-8 sm:px-6 ${
-        compact ? "min-h-[60vh]" : "min-h-screen"
+      className={`flex items-center justify-center w-full px-4 py-6 sm:px-6 ${
+        compact ? "min-h-[60vh]" : "min-h-dvh"
       }`}
     >
       <div className="card-border w-full max-w-[540px]">

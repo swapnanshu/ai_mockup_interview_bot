@@ -30,21 +30,17 @@ export default function OfflinePage() {
 
   async function handleTryAgain() {
     setRetrying(true);
-    setStatusNote(null);
 
     try {
       const response = await fetch("/api/health", { cache: "no-store" });
       if (response.ok) {
+        setStatusNote("Connection restored — reloading...");
         reconnect();
         return;
       }
-      setStatusNote(
-        "Still unable to reach the server. Please check your connection and try again."
-      );
+      setStatusNote("Server unreachable. Try again shortly.");
     } catch {
-      setStatusNote(
-        "You still appear to be offline. Reconnect to Wi-Fi or mobile data and try again."
-      );
+      setStatusNote("Still offline — check your connection.");
     } finally {
       setRetrying(false);
     }
@@ -56,23 +52,27 @@ export default function OfflinePage() {
         icon={<WifiOff className="size-8" />}
         badge="Offline"
         title="You're Offline"
-        description="Live AI voice interviews and scoring require an active internet connection. Once you're back online, this page will reload automatically."
+        description="Live AI voice interviews require an internet connection. This page will reload automatically once you're back online."
         primaryAction={{
-          label: retrying ? "Checking Connection..." : "Try Again",
+          label: retrying ? "Checking..." : "Try Again",
           onClick: handleTryAgain,
           loading: retrying,
         }}
         referenceCode="ERR_OFFLINE"
       >
-        {statusNote && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex h-6 w-full items-center justify-center"
+        >
           <p
-            role="status"
-            aria-live="polite"
-            className="text-xs sm:text-sm text-primary-200 bg-primary-200/10 border border-primary-200/25 rounded-xl px-4 py-2.5"
+            className={`text-xs sm:text-sm text-primary-200 transition-opacity duration-150 ${
+              statusNote ? "opacity-100" : "opacity-0"
+            }`}
           >
-            {statusNote}
+            {statusNote ?? "\u00A0"}
           </p>
-        )}
+        </div>
       </StatusPageShell>
     </main>
   );
