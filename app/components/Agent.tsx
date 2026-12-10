@@ -33,6 +33,7 @@ import {
   LiveTranscriptPanel,
   type LiveTranscriptEntry,
 } from "@/app/components/LiveTranscriptPanel";
+import { usePwa } from "@/app/components/PwaProvider";
 
 enum CallStatus {
   INACTIVE = "INACTIVE",
@@ -117,6 +118,7 @@ const Agent = ({
   firstModuleTitle = "Opening Topic",
 }: AgentProps) => {
   const router = useRouter();
+  const { setVoiceCallActive } = usePwa();
   const roomRef = useRef<Room | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const attemptIdRef = useRef<string | null>(null);
@@ -169,6 +171,16 @@ const Agent = ({
   useEffect(() => {
     elapsedRef.current = elapsedSec;
   }, [elapsedSec]);
+
+  // Defer automatic Service Worker activation while a live voice interview is active
+  useEffect(() => {
+    const active =
+      callStatus === CallStatus.CONNECTING || callStatus === CallStatus.ACTIVE;
+    setVoiceCallActive(active);
+    return () => {
+      setVoiceCallActive(false);
+    };
+  }, [callStatus, setVoiceCallActive]);
 
   const stopMicMeter = useCallback(() => {
     if (meterRafRef.current !== null) {

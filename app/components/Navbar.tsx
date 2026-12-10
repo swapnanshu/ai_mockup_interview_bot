@@ -7,6 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { signOut as firebaseSignOut } from "firebase/auth";
 import {
   CheckCircle2,
+  Download,
   FileText,
   LogOut,
   Menu,
@@ -16,6 +17,7 @@ import {
 import { toast } from "sonner";
 
 import { BRAND } from "@/constants/brand";
+import { usePwa } from "@/app/components/PwaProvider";
 import { auth } from "@/firebase/client";
 import { signOut as serverSignOut } from "@/lib/actions/auth.actions";
 import { cn } from "@/lib/utils";
@@ -45,6 +47,11 @@ export function Navbar({ user }: NavbarProps) {
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const { isInstallable, isIosGuideAvailable, isInstalled, promptInstall } =
+    usePwa();
+
+  const showInstallButton =
+    (isInstallable || isIosGuideAvailable) && !isInstalled;
 
   const hasProfile = Boolean(user.candidateProfile?.headline);
   const initials = getInitials(user.name, user.email);
@@ -144,6 +151,18 @@ export function Navbar({ user }: NavbarProps) {
 
         {/* Right Utility Controls (Desktop/Tablet) */}
         <div className="hidden md:flex items-center gap-3">
+          {showInstallButton && (
+            <button
+              type="button"
+              onClick={() => void promptInstall()}
+              data-testid="navbar-install-btn"
+              className="inline-flex items-center gap-1.5 rounded-full border border-primary-200/30 bg-primary-200/10 px-3 py-1.5 text-xs font-medium text-primary-100 hover:bg-primary-200/20 hover:text-white transition-colors cursor-pointer"
+            >
+              <Download className="size-3.5" aria-hidden="true" />
+              <span>Install App</span>
+            </button>
+          )}
+
           <Link
             href="/interview"
             className={cn(
@@ -263,6 +282,21 @@ export function Navbar({ user }: NavbarProps) {
                   : "Add Resume for Tailored Prep"}
               </span>
             </Link>
+
+            {showInstallButton && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  void promptInstall();
+                }}
+                data-testid="mobile-navbar-install-btn"
+                className="flex items-center gap-2 rounded-xl border border-primary-200/30 bg-primary-200/10 px-3.5 py-2.5 text-sm font-medium text-primary-100 hover:bg-primary-200/20 transition-colors cursor-pointer"
+              >
+                <Download className="size-4" aria-hidden="true" />
+                <span>Install App</span>
+              </button>
+            )}
 
             <div className="flex items-center justify-between gap-3 pt-2.5 mt-1 border-t border-light-800">
               <div className="flex items-center gap-2.5 min-w-0">

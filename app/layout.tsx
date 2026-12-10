@@ -4,6 +4,9 @@ import "./globals.css";
 import { Toaster } from "sonner";
 import { BRAND } from "@/constants/brand";
 import { OfflineBanner } from "@/app/components/OfflineBanner";
+import { PwaProvider } from "@/app/components/PwaProvider";
+import { InstallPromptBanner } from "@/app/components/InstallPromptBanner";
+import { IosInstallModal } from "@/app/components/IosInstallModal";
 
 const monaSans = Mona_Sans({
   variable: "--font-mona-sans",
@@ -56,9 +59,13 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark">
       <body className={`${monaSans.className} antialiased pattern`}>
-        <OfflineBanner />
-        {children}
-        <Toaster theme="dark" richColors closeButton position="top-right" />
+        <PwaProvider>
+          <OfflineBanner />
+          {children}
+          <InstallPromptBanner />
+          <IosInstallModal />
+          <Toaster theme="dark" richColors closeButton position="top-right" />
+        </PwaProvider>
       </body>
     </html>
   );
