@@ -22,7 +22,6 @@ import {
   isInstallBannerSuppressedPath,
   isIosSafari,
   isStandaloneDisplayMode,
-  shouldShowInstallBanner,
 } from "@/lib/pwa/platform";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -34,11 +33,14 @@ interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
 }
 
+export type InstallUiMode = "hidden" | "expanded" | "pill";
+
 export interface PwaContextValue {
   isInstalled: boolean;
   isInstallable: boolean;
   isIosGuideAvailable: boolean;
   bannerVisible: boolean;
+  installUiMode: InstallUiMode;
   iosModalOpen: boolean;
   setIosModalOpen: (open: boolean) => void;
   promptInstall: () => Promise<boolean>;
@@ -57,6 +59,7 @@ const DEFAULT_PWA_CONTEXT: PwaContextValue = {
   isInstallable: false,
   isIosGuideAvailable: false,
   bannerVisible: false,
+  installUiMode: "hidden",
   iosModalOpen: false,
   setIosModalOpen: () => {},
   promptInstall: async () => false,
@@ -280,11 +283,11 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     );
     setIsIosGuideAvailable(!standalone && ios);
 
-    const dismissedAt = readStorageNumber(
-      window.localStorage,
+    const dismissedInSession = readStorageNumber(
+      window.sessionStorage,
       PWA_INSTALL_DISMISSED_KEY
     );
-    setBannerDismissed(!shouldShowInstallBanner(Date.now(), dismissedAt, 7));
+    setBannerDismissed(dismissedInSession !== null);
 
     const handleBeforeInstallPrompt = (event: Event) => {
       event.preventDefault();
@@ -401,12 +404,12 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const isSuppressedPath = isInstallBannerSuppressedPath(pathname);
-  const canShowBanner =
+  const canShowInstallUi =
     (isInstallable || isIosGuideAvailable) &&
     !isInstalled &&
-    !bannerDismissed &&
     !isSuppressedPath &&
     !isVoiceCallActive;
+  const canShowBanner = canShowInstallUi && !bannerDismissed;
 
   // Settle delay (1.5s) before sliding in the proactive install notification
   useEffect(() => {
@@ -422,12 +425,20 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearTimeout(timer);
   }, [canShowBanner]);
 
+  const installUiMode: InstallUiMode = !canShowInstallUi
+    ? "hidden"
+    : !bannerDismissed
+      ? bannerSettled
+        ? "expanded"
+        : "hidden"
+      : "pill";
+
   const dismissBanner = useCallback(() => {
     setBannerDismissed(true);
     setBannerSettled(false);
     if (typeof window !== "undefined") {
       writeStorageString(
-        window.localStorage,
+        window.sessionStorage,
         PWA_INSTALL_DISMISSED_KEY,
         String(Date.now())
       );
@@ -468,7 +479,8 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
       isInstalled,
       isInstallable,
       isIosGuideAvailable,
-      bannerVisible: canShowBanner && bannerSettled,
+      bannerVisible: installUiMode === "expanded",
+      installUiMode,
       iosModalOpen,
       setIosModalOpen,
       promptInstall,
@@ -478,9 +490,8 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
       updatePending,
     }),
     [
-      bannerSettled,
-      canShowBanner,
       dismissBanner,
+      installUiMode,
       iosModalOpen,
       isInstallable,
       isInstalled,
