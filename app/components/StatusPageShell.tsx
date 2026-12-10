@@ -89,7 +89,7 @@ export function StatusPageShell({
                 src="/logo.svg"
                 alt=""
                 width={32}
-                height={28}
+                height={32}
                 aria-hidden="true"
               />
               <span className="text-lg font-semibold">{BRAND.name}</span>

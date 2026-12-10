@@ -146,8 +146,8 @@ function AuthFormInner({ type }: { type: FormType }) {
           <Image
             src="/logo.svg"
             alt=""
+            width={32}
             height={32}
-            width={38}
             aria-hidden="true"
           />
           <span className="text-2xl font-semibold text-primary-100">

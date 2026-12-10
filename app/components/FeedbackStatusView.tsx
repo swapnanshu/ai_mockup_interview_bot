@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { BRAND } from "@/constants/brand";
 import { ApiFetchError, apiFetch } from "@/lib/http/apiFetch";
 import { toFriendlyError } from "@/lib/errors/userFriendlyError";
 import type {
@@ -478,6 +479,25 @@ export default function FeedbackStatusView({
 
   return (
     <div className="flex flex-col gap-6 sm:gap-8" aria-live="polite">
+      {/* Monochrome Brand Header (visible only in @media print / PDF export) */}
+      <div className="hidden print:flex items-center justify-between border-b border-gray-300 pb-3">
+        <div className="flex items-center gap-2.5">
+          <Image
+            src="/logo-print.svg"
+            alt=""
+            width={28}
+            height={28}
+            aria-hidden="true"
+          />
+          <span className="text-lg font-semibold tracking-tight text-slate-900">
+            {BRAND.name}
+          </span>
+        </div>
+        <span className="text-xs text-slate-600">
+          6-Zone Interview Scorecard
+        </span>
+      </div>
+
       {/* Summary Header Card */}
       <div className="rounded-2xl border border-light-800 bg-dark-200/80 p-5 sm:p-6 flex flex-col gap-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

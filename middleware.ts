@@ -14,6 +14,11 @@ function isProtectedPath(pathname: string): boolean {
 export function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
+  // 0. Always allow /offline to bypass maintenance and auth gates so the SW can precache it
+  if (pathname === "/offline") {
+    return NextResponse.next();
+  }
+
   // 1. Maintenance Mode gate
   if (process.env.MAINTENANCE_MODE === "true") {
     if (pathname === "/api/health" || pathname === "/maintenance") {
@@ -69,6 +74,6 @@ export function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|map|woff|woff2|ttf)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|manifest\\.webmanifest|sw\\.js|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|map|woff|woff2|ttf)$).*)",
   ],
 };

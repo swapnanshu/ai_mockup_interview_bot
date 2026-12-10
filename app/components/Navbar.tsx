@@ -111,8 +111,8 @@ export function Navbar({ user }: NavbarProps) {
             <Image
               src="/logo.svg"
               alt=""
-              width={34}
-              height={28}
+              width={32}
+              height={32}
               aria-hidden="true"
             />
             <span className="text-lg sm:text-xl font-semibold text-primary-100 truncate">
