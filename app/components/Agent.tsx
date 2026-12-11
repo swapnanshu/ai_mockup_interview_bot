@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ConnectionState, Room, RoomEvent, Track } from "livekit-client";
@@ -105,6 +104,14 @@ function formatTimer(totalSeconds: number): string {
   const mins = Math.floor(clamped / 60);
   const secs = clamped % 60;
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function getInitials(name: string): string {
+  const source = (name || "Candidate").trim();
+  const parts = source.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "C";
+  if (parts.length === 1) return parts[0][0].toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 const Agent = ({
@@ -696,6 +703,10 @@ const Agent = ({
   const activeDeviceLabel =
     micDevices.find((d) => d.deviceId === selectedDeviceId)?.label ?? "Default";
   const requireEndConfirmation = moduleIndex < totalModules - 1;
+  const candidateInitials = useMemo(
+    () => getInitials(userName || "Candidate"),
+    [userName]
+  );
 
   // ── Finishing transition ──
   if (callStatus === CallStatus.FINISHING) {
@@ -950,20 +961,20 @@ const Agent = ({
               {/* Center Framed Candidate Portrait Stage */}
               <div className="relative flex-1 min-h-[140px] sm:min-h-[156px] rounded-xl border border-white/10 bg-gradient-to-br from-[#1b1f31] via-[#121522] to-[#0d0f18] flex flex-col items-center justify-center p-4 overflow-hidden">
                 <div className="relative">
-                  <Image
-                    alt={userName || "Candidate"}
-                    src="/user-avatar.png"
-                    width={104}
-                    height={104}
+                  <div
+                    role="img"
+                    aria-label={userName || "Candidate"}
                     className={cn(
-                      "rounded-full object-cover size-20 sm:size-24 ring-2 transition-all",
+                      "flex items-center justify-center rounded-full size-20 sm:size-24 bg-gradient-to-br from-primary-200/25 via-indigo-500/20 to-emerald-400/20 text-2xl sm:text-3xl font-bold tracking-wide text-primary-100 ring-2 transition-all select-none",
                       isMuted
                         ? "ring-destructive-100/60 opacity-75"
                         : callStatus === CallStatus.ACTIVE || isTestingMic
                           ? "ring-emerald-400/60 shadow-[0_0_20px_rgba(52,211,153,0.25)]"
                           : "ring-primary-200/30"
                     )}
-                  />
+                  >
+                    {candidateInitials}
+                  </div>
                   {isMuted && (
                     <span
                       className="absolute -bottom-1 -right-1 flex size-7 items-center justify-center rounded-full bg-destructive-100 text-white border-2 border-[#121522]"
